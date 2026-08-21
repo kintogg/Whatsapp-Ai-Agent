@@ -1,0 +1,17 @@
+[Unit]
+Description=Temporary localhost-only VNC access to Antigravity Manager
+Requires=antigravity-xvfb.service
+After=antigravity-xvfb.service
+
+[Service]
+Type=simple
+User=antigravity
+Group=antigravity
+ExecStart=/usr/bin/x11vnc -display :99 -localhost -forever -shared -rfbport 5900 -nopw
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+# Intentionally has no [Install] section: start it only while using an SSH tunnel.

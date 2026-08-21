@@ -1,0 +1,8 @@
+[Unit]
+Description=Create a private local backup of WhatsApp bot state
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/sbin/wa-ai-bot-backup
+Nice=10

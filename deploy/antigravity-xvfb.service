@@ -1,0 +1,19 @@
+[Unit]
+Description=Virtual display for Antigravity Manager
+After=network.target
+
+[Service]
+Type=simple
+User=antigravity
+Group=antigravity
+ExecStart=/usr/bin/Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -noreset
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/antigravity
+
+[Install]
+WantedBy=multi-user.target

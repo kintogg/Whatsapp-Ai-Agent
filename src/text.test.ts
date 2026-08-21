@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { answerIdentifiesRequestedUrl, isUrlFactCheck, markdownToWhatsApp, referencesRecentImage, researchPdfRequest, safeConversationName, splitWhatsAppText } from './text.js';
+
+describe('splitWhatsAppText', () => {
+  it('keeps every chunk within the requested size and preserves text', () => {
+    const chunks = splitWhatsAppText('one two three four five six', 10);
+    expect(chunks.every((chunk) => chunk.length <= 10)).toBe(true);
+    expect(chunks.join(' ')).toBe('one two three four five six');
+  });
+});
+
+describe('markdownToWhatsApp', () => {
+  it('converts headings, bold, bullets, links, and strike syntax', () => {
+    expect(markdownToWhatsApp('### 1. **Title**\n- **Item:** text\n[Docs](https://example.com)\n~~old~~')).toBe(
+      '*1. Title*\n• *Item:* text\nDocs (https://example.com)\n~old~',
+    );
+  });
+
+  it('does not rewrite fenced or inline code', () => {
+    expect(markdownToWhatsApp('**Run:** `echo **raw**`\n```md\n### **raw**\n```')).toBe(
+      '*Run:* `echo **raw**`\n```md\n### **raw**\n```',
+    );
+  });
+});
+
+describe('researchPdfRequest', () => {
+  it('accepts the command and clear natural-language requests', () => {
+    expect(researchPdfRequest('/researchpdf Ethereum scaling')).toBe('Ethereum scaling');
+    expect(researchPdfRequest('Research MiCA and send the report as a PDF')).not.toBeNull();
+    expect(researchPdfRequest('What does PDF mean?')).toBeNull();
+  });
+});
+
+describe('referencesRecentImage', () => {
+  it('reuses an image for referential follow-ups but not unrelated tasks', () => {
+    expect(referencesRecentImage('Now the Amazon notification')).toBe(true);
+    expect(referencesRecentImage('Extract the text from the screenshot')).toBe(true);
+    expect(referencesRecentImage('Current price of BTC')).toBe(false);
+    expect(referencesRecentImage('Create /root/wa-agent/hello.txt')).toBe(false);
+  });
+});
+
+describe('safeConversationName', () => {
+  it('accepts readable names and rejects commands', () => {
+    expect(safeConversationName('project alpha')).toBe('project alpha');
+    expect(safeConversationName('/reset')).toBeNull();
+  });
+});
+
+describe('URL fact-check guards', () => {
+  const request = 'is this true https://x.com/CryptoNobler/status/2090767125283553651';
+
+  it('detects self-contained URL verification requests', () => {
+    expect(isUrlFactCheck(request)).toBe(true);
+    expect(isUrlFactCheck('summarize https://example.com/article')).toBe(false);
+  });
+
+  it('rejects an unrelated answer and accepts one identifying the linked source', () => {
+    expect(answerIdentifiesRequestedUrl(request, 'Ethereum rollups process transactions offchain.')).toBe(false);
+    expect(answerIdentifiesRequestedUrl(request, 'The CryptoNobler post claims that...')).toBe(true);
+    expect(answerIdentifiesRequestedUrl(request, 'I could not access the linked x.com post.')).toBe(true);
+  });
+});

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+backup_dir=/var/backups/wa-ai-bot
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -p "$backup_dir"
+sqlite3 /var/lib/wa-ai-bot/bot.sqlite3 ".backup '$backup_dir/bot-$stamp.sqlite3'"
+tar -C /var/lib/wa-ai-bot -czf "$backup_dir/auth-$stamp.tar.gz" auth
+find "$backup_dir" -type f -mtime +7 -delete

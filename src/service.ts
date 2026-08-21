@@ -1,0 +1,211 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { AgentRuntime } from './agent-runtime.js';
+import type { BotDatabase } from './database.js';
+import { renderResearchPdf } from './pdf.js';
+import type { ProxyClient } from './proxy-client.js';
+import type { WorkQueue } from './queue.js';
+import type { WebResearchService } from './research.js';
+import { answerIdentifiesRequestedUrl, isUrlFactCheck, safeConversationName } from './text.js';
+import type { StoredMessage } from './types.js';
+
+export class BotService {
+  constructor(
+    private readonly db: BotDatabase,
+    private readonly proxy: ProxyClient,
+    private readonly queue: WorkQueue,
+    private readonly webResearch: WebResearchService,
+    private readonly agentWorkspace: string,
+    private readonly pdfDir: string,
+    private readonly maxTurns: number,
+    private readonly maxChars: number,
+  ) {}
+
+  command(jid: string, text: string): string | null {
+    const conversation = this.db.ensureUser(jid);
+    const [rawCommand = '', ...args] = text.trim().split(/\s+/);
+    const command = rawCommand.toLowerCase();
+    if (command === '/help') {
+      return '/status\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/researchpdf <topic>\n/reset [confirm]';
+    }
+    if (command === '/status') {
+      return `Chat: ${conversation.name}\nModel: ${conversation.model ?? this.proxy.defaultModel() ?? 'not available'}\nProxy: ${this.proxy.isHealthy() ? 'online' : 'offline'}\nAgent: Antigravity-style root (automatic)\nWorkspace: ${this.workspaceFor(jid, conversation.name)}\nQueue: ${this.queue.size()}`;
+    }
+    if (command === '/models' || (command === '/switch' && args.length === 0)) {
+      const models = this.proxy.modelList();
+      return models.length ? models.map((model, index) => `${index + 1}. ${model.id}`).join('\n') : 'No models are currently available.';
+    }
+    if (command === '/switch') {
+      const models = this.proxy.modelList();
+      const value = args.join(' ');
+      const number = Number.parseInt(value, 10);
+      const model = Number.isInteger(number) && String(number) === value ? models[number - 1]?.id : models.find((entry) => entry.id === value)?.id;
+      if (!model) {
+        return 'Unknown model. Send /models to see valid choices.';
+      }
+      this.db.setModel(conversation.id, model);
+      return `Model changed to ${model} for chat “${conversation.name}”.`;
+    }
+    if (command === '/chat' && args[0]?.toLowerCase() === 'list') {
+      return this.db.listConversations(jid).map((chat) => `${chat.id === conversation.id ? '→' : ' '} ${chat.name}`).join('\n');
+    }
+    if (command === '/chat' && args[0]?.toLowerCase() === 'new') {
+      const name = safeConversationName(args.slice(1).join(' '));
+      if (!name) {
+        return 'Use a name of 1–40 letters, numbers, spaces, dots, dashes, or underscores.';
+      }
+      try {
+        this.db.createConversation(jid, name);
+        return `Created and opened chat “${name}”.`;
+      } catch {
+        return `A chat named “${name}” already exists.`;
+      }
+    }
+    if (command === '/chat' && args[0]?.toLowerCase() === 'use') {
+      const name = args.slice(1).join(' ');
+      return this.db.useConversation(jid, name) ? `Opened chat “${name}”.` : 'Chat not found. Send /chat list.';
+    }
+    if (command === '/reset' && args[0]?.toLowerCase() === 'confirm') {
+      return this.db.confirmReset(jid) ? 'The active chat was cleared.' : 'Confirmation expired. Send /reset again.';
+    }
+    if (command === '/reset') {
+      this.db.requestReset(jid);
+      return 'This clears the active chat. Send /reset confirm within 60 seconds.';
+    }
+    return 'Unknown command. Send /help.';
+  }
+
+  enqueueQuestion(
+    jid: string,
+    text: string,
+    imagePath: string | null,
+    respond: (text: string) => Promise<void>,
+    sendFile: (path: string, filename: string, caption: string) => Promise<void>,
+    onSettled: () => Promise<void> = async () => undefined,
+  ): boolean {
+    return this.queue.enqueue(async () => {
+      try {
+        const conversation = this.db.ensureUser(jid);
+        const model = conversation.model ?? this.proxy.defaultModel();
+        if (!model) {
+          await respond('The AI service is unavailable right now. Please try again shortly.');
+          return;
+        }
+        this.db.addMessage(conversation.id, 'user', text, imagePath);
+        await this.compactIfNeeded(conversation.id, model);
+        const refreshed = this.db.activeConversation(jid)!;
+        const context = this.contextWindow(this.db.messages(conversation.id));
+        const workspace = this.workspaceFor(jid, refreshed.name);
+        const runtime = new AgentRuntime(this.webResearch, workspace);
+        const factCheck = isUrlFactCheck(text);
+        let usedWebSearch = false;
+        const executeTool = (name: string, argumentsJson: string): Promise<string> => {
+          if (name === 'search_web') usedWebSearch = true;
+          return runtime.execute(name, argumentsJson, {
+            sendFile,
+            scheduleReminder: async (delaySeconds, message) =>
+              this.db.scheduleReminder(jid, conversation.id, message, delaySeconds),
+          });
+        };
+        const requestContext = factCheck ? [context.at(-1)!] : context;
+        const requestConversation = factCheck ? { ...refreshed, summary: '', summaryThroughId: 0 } : refreshed;
+        let answer = await this.proxy.agentComplete(
+          model, requestConversation, requestContext, imagePath, workspace, runtime.toolDefinitions(), executeTool,
+        );
+        if (factCheck && (!usedWebSearch || !answerIdentifiesRequestedUrl(text, answer))) {
+          console.warn('Rejected an ungrounded URL fact-check response; retrying with isolated context');
+          usedWebSearch = false;
+          answer = await this.proxy.agentComplete(
+            model, requestConversation, requestContext, imagePath, workspace, runtime.toolDefinitions(), executeTool,
+          );
+        }
+        if (factCheck && (!usedWebSearch || !answerIdentifiesRequestedUrl(text, answer))) {
+          answer = 'I could not reliably inspect that exact link, so I will not guess or answer about a different topic. Please send a screenshot or paste the post text and I can verify the claim.';
+        }
+        this.db.addMessage(conversation.id, 'assistant', answer);
+        await respond(answer);
+      } catch (error) {
+        console.error('AI request failed:', error instanceof Error ? error.message : 'unknown error');
+        await respond('I could not complete that request. Please try again shortly.');
+      } finally {
+        await onSettled().catch(() => undefined);
+      }
+    });
+  }
+
+  enqueueResearchPdf(
+    jid: string,
+    request: string,
+    respond: (text: string) => Promise<void>,
+    sendDocument: (path: string, filename: string, caption: string) => Promise<void>,
+    onSettled: () => Promise<void> = async () => undefined,
+  ): boolean {
+    return this.queue.enqueue(async () => {
+      let pdfPath: string | null = null;
+      try {
+        const conversation = this.db.ensureUser(jid);
+        const model = conversation.model ?? this.proxy.defaultModel();
+        if (!model) {
+          await respond('The AI service is unavailable right now. Please try again shortly.');
+          return;
+        }
+        this.db.addMessage(conversation.id, 'user', request);
+        await this.compactIfNeeded(conversation.id, model);
+        const context = this.contextWindow(this.db.messages(conversation.id));
+        const query = await this.proxy.resolveResearchQuery(model, request, context);
+        if (!query) throw new Error('Could not determine a research topic');
+        await respond(`Researching “${query}” and preparing a sourced PDF…`);
+        const sources = await this.webResearch.research(query);
+        const report = await this.proxy.researchReport(model, query, sources);
+        this.db.addMessage(conversation.id, 'assistant', report);
+        pdfPath = await renderResearchPdf(report, this.pdfDir);
+        await sendDocument(pdfPath, 'research-report.pdf', `Research report: ${query}\nSources used: ${sources.length}`);
+      } catch (error) {
+        console.error('PDF research failed:', error instanceof Error ? error.message : 'unknown error');
+        await respond('I could not complete the web research PDF. Please try again shortly.');
+      } finally {
+        if (pdfPath) await fs.rm(pdfPath, { force: true }).catch(() => undefined);
+        await onSettled().catch(() => undefined);
+      }
+    });
+  }
+
+  private contextWindow(messages: StoredMessage[]): StoredMessage[] {
+    const selected: StoredMessage[] = [];
+    let characters = 0;
+    for (let index = messages.length - 1; index >= 0 && selected.length < this.maxTurns * 2; index -= 1) {
+      const message = messages[index];
+      if (!message || characters + message.content.length > this.maxChars) {
+        break;
+      }
+      selected.unshift(message);
+      characters += message.content.length;
+    }
+    return selected;
+  }
+
+  private workspaceFor(jid: string, conversationName: string): string {
+    const user = jid.replace(/\D/g, '') || 'user';
+    return path.join(this.agentWorkspace, 'chats', user, conversationName);
+  }
+
+  private async compactIfNeeded(conversationId: number, model: string): Promise<void> {
+    const messages = this.db.messages(conversationId);
+    const kept = this.contextWindow(messages);
+    if (kept.length === messages.length) {
+      return;
+    }
+    const firstKeptId = kept[0]?.id ?? Number.MAX_SAFE_INTEGER;
+    const current = this.db.conversationById(conversationId);
+    const older = messages.filter((message) => message.id > current.summaryThroughId && message.id < firstKeptId);
+    if (older.length === 0) {
+      return;
+    }
+    try {
+      const summary = await this.proxy.summarize(model, current.summary, older);
+      this.db.setSummary(conversationId, summary, older.at(-1)!.id);
+    } catch {
+      // A failed memory compaction must not block the user's actual response.
+    }
+  }
+}

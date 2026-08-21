@@ -1,0 +1,21 @@
+[Unit]
+Description=Private WhatsApp AI bot
+After=network-online.target antigravity-manager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/wa-ai-bot
+EnvironmentFile=/etc/wa-ai-bot/env
+ExecStart=/usr/bin/node /opt/wa-ai-bot/dist/index.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+MemoryHigh=450M
+MemoryMax=650M
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target
