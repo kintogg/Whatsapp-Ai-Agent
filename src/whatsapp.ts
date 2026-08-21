@@ -120,11 +120,13 @@ async function handleMessage(socket: WASocket, db: BotDatabase, service: BotServ
     }
   };
   const sendFile = async (filePath: string, filename: string, caption: string): Promise<void> => {
+    const mediaType = mimeType(filename);
+    if (mediaType === 'image/png' || mediaType === 'image/jpeg' || mediaType === 'image/webp') {
+      await socket.sendMessage(replyJid, { image: { url: filePath }, caption }, { quoted: message });
+      return;
+    }
     await socket.sendMessage(replyJid, {
-      document: { url: filePath },
-      mimetype: mimeType(filename),
-      fileName: filename,
-      caption,
+      document: { url: filePath }, mimetype: mediaType, fileName: filename, caption,
     }, { quoted: message });
   };
   const researchRequest = researchPdfRequest(text);
