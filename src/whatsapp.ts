@@ -105,7 +105,11 @@ export async function startWhatsApp(db: BotDatabase, service: BotService): Promi
 async function handleMessage(socket: WASocket, db: BotDatabase, service: BotService, message: WAMessage): Promise<void> {
   const replyJid = message.key.remoteJid;
   const alternateJid = message.key.remoteJidAlt;
-  const jid = replyJid && config.allowedJids.has(replyJid) ? replyJid : alternateJid && config.allowedJids.has(alternateJid) ? alternateJid : null;
+  const isAllowed = (candidate: string): boolean => {
+    if (candidate === config.adminJid) return true;
+    return db.accessOverride(candidate) ?? config.allowedJids.has(candidate);
+  };
+  const jid = replyJid && isAllowed(replyJid) ? replyJid : alternateJid && isAllowed(alternateJid) ? alternateJid : null;
   if (!replyJid || !jid || message.key.fromMe || replyJid.endsWith('@g.us') || replyJid === 'status@broadcast') {
     return;
   }

@@ -29,3 +29,18 @@ describe('persistent reminders', () => {
     db.close();
   });
 });
+
+describe('access overrides', () => {
+  it('persists grants and revocations', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-access-'));
+    temporaryDirectories.push(directory);
+    const db = new BotDatabase(path.join(directory, 'bot.sqlite3'));
+    const jid = '15551234567@s.whatsapp.net';
+    expect(db.accessOverride(jid)).toBeUndefined();
+    db.setAccessOverride(jid, true);
+    expect(db.accessOverride(jid)).toBe(true);
+    db.setAccessOverride(jid, false);
+    expect(db.accessOverride(jid)).toBe(false);
+    db.close();
+  });
+});

@@ -67,6 +67,11 @@ export class BotDatabase {
         created_at INTEGER NOT NULL DEFAULT (unixepoch())
       );
       CREATE INDEX IF NOT EXISTS reminders_due_idx ON reminders(due_at) WHERE delivered_at IS NULL;
+      CREATE TABLE IF NOT EXISTS access_overrides (
+        jid TEXT PRIMARY KEY,
+        allowed INTEGER NOT NULL CHECK(allowed IN (0, 1)),
+        updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+      );
     `);
   }
 
@@ -209,6 +214,16 @@ export class BotDatabase {
 
   markReminderDelivered(id: number, deliveredAt = Math.floor(Date.now() / 1000)): void {
     this.db.prepare('UPDATE reminders SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL').run(deliveredAt, id);
+  }
+
+  accessOverride(jid: string): boolean | undefined {
+    const row = this.db.prepare('SELECT allowed FROM access_overrides WHERE jid = ?').get(jid) as { allowed: number } | undefined;
+    return row ? row.allowed === 1 : undefined;
+  }
+
+  setAccessOverride(jid: string, allowed: boolean): void {
+    this.db.prepare(`INSERT INTO access_overrides (jid, allowed, updated_at) VALUES (?, ?, unixepoch())
+      ON CONFLICT(jid) DO UPDATE SET allowed = excluded.allowed, updated_at = excluded.updated_at`).run(jid, allowed ? 1 : 0);
   }
 
   imageForMessage(messageId: string): { path: string; mimeType: string } | undefined {

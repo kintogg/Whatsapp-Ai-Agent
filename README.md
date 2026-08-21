@@ -55,8 +55,9 @@ Edit `/etc/wa-ai-bot/env` and set:
 
 ```dotenv
 PROXY_URL=http://127.0.0.1:8045/v1
-PROXY_API_KEY=your-key
+PROXY_API_KEY=replace-with-a-strong-key
 ALLOWED_JIDS=15551234567@s.whatsapp.net
+ADMIN_JID=15551234567@s.whatsapp.net
 ```
 
 Never commit that environment file. `ALLOWED_JIDS` accepts a comma-separated list, but begin with one private number while testing.
@@ -105,6 +106,8 @@ Connect your VNC client to `127.0.0.1:5900`, configure accounts and the proxy, t
 /chat use <name>
 /researchpdf <topic>
 /reset [confirm]
+/add <country-code-and-number>   (main admin only)
+/remove <country-code-and-number>   (main admin only)
 ```
 
 Natural-language requests can use tools automatically. Examples:

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AgentRuntime } from './agent-runtime.js';
+import { config, normalizeJid } from './config.js';
 import type { BotDatabase } from './database.js';
 import { renderResearchPdf } from './pdf.js';
 import type { ProxyClient } from './proxy-client.js';
@@ -26,7 +27,8 @@ export class BotService {
     const [rawCommand = '', ...args] = text.trim().split(/\s+/);
     const command = rawCommand.toLowerCase();
     if (command === '/help') {
-      return '/status\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/researchpdf <topic>\n/reset [confirm]';
+      const adminCommands = jid === config.adminJid ? '\n/add <number>\n/remove <number>' : '';
+      return `/status\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/researchpdf <topic>\n/reset [confirm]${adminCommands}`;
     }
     if (command === '/status') {
       return `Chat: ${conversation.name}\nModel: ${conversation.model ?? this.proxy.defaultModel() ?? 'not available'}\nProxy: ${this.proxy.isHealthy() ? 'online' : 'offline'}\nAgent: Antigravity-style root (automatic)\nWorkspace: ${this.workspaceFor(jid, conversation.name)}\nQueue: ${this.queue.size()}`;
@@ -71,6 +73,15 @@ export class BotService {
     if (command === '/reset') {
       this.db.requestReset(jid);
       return 'This clears the active chat. Send /reset confirm within 60 seconds.';
+    }
+    if (command === '/add' || command === '/remove') {
+      if (jid !== config.adminJid) return 'Only the main admin can manage access.';
+      const digits = args.join('').replace(/\D/g, '');
+      if (digits.length < 8 || digits.length > 15) return `Usage: ${command} <country-code-and-number>`;
+      const target = normalizeJid(digits);
+      if (command === '/remove' && target === config.adminJid) return 'The main admin cannot be removed.';
+      this.db.setAccessOverride(target, command === '/add');
+      return command === '/add' ? `Access granted to +${digits}.` : `Access removed from +${digits}.`;
     }
     return 'Unknown command. Send /help.';
   }

@@ -21,11 +21,14 @@ function intValue(name: string, fallback: number): number {
 }
 
 const dataDir = process.env.DATA_DIR?.trim() || '/var/lib/wa-ai-bot';
+const allowedJids = new Set(required('ALLOWED_JIDS').split(',').map((value) => value.trim()).filter(Boolean).map(normalizeJid));
+const firstAllowedJid = allowedJids.values().next().value as string | undefined;
 
 export const config = {
   proxyUrl: (process.env.PROXY_URL?.trim() || 'http://127.0.0.1:8045/v1').replace(/\/$/, ''),
   proxyApiKey: process.env.PROXY_API_KEY?.trim() || '',
-  allowedJids: new Set(required('ALLOWED_JIDS').split(',').map((value) => value.trim()).filter(Boolean).map(normalizeJid)),
+  allowedJids,
+  adminJid: normalizeJid(process.env.ADMIN_JID?.trim() || firstAllowedJid || required('ADMIN_JID')),
   dataDir,
   authDir: path.join(dataDir, 'auth'),
   imageDir: path.join(dataDir, 'images'),
