@@ -36,6 +36,7 @@ Allowlisted WhatsApp user
 - Antigravity Manager as the local model gateway/account router, with its proxy enabled at `http://127.0.0.1:8045/v1`
 - A dedicated WhatsApp number is strongly recommended
 - `sqlite3` for the provided backup job
+- `yt-dlp` for caption-based YouTube summaries; some servers require a fresh Netscape-format YouTube cookies file
 
 ## Install
 
@@ -58,6 +59,7 @@ PROXY_URL=http://127.0.0.1:8045/v1
 PROXY_API_KEY=replace-with-a-strong-key
 ALLOWED_JIDS=15551234567@s.whatsapp.net
 ADMIN_JID=15551234567@s.whatsapp.net
+# Optional when YouTube challenges the VPS: YOUTUBE_COOKIES_PATH=/etc/wa-ai-bot/youtube-cookies.txt
 ```
 
 Never commit that environment file. `ALLOWED_JIDS` accepts a comma-separated list, but begin with one private number while testing.

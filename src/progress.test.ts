@@ -8,6 +8,11 @@ describe('live progress formatting', () => {
     expect(completionText(true, 1_000, 66_000)).toBe('✅ Completed · 1m 5s');
   });
 
+  it('collapses pathological repeated streaming status text', () => {
+    expect(progressText('Thinking', 0, 2_000, 'producing'.repeat(20)))
+      .toBe('⏳ Thinking… · 2s\nproducing…');
+  });
+
   it('maps real tool activity to useful status labels', () => {
     expect(toolProgressLabel('search_web', '{}')).toBe('Researching the web');
     expect(toolProgressLabel('shell_command', '{"command":"npm test"}')).toBe('Running tests');

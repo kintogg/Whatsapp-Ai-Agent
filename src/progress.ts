@@ -11,7 +11,9 @@ export function progressText(stage: string, startedAt: number, now = Date.now(),
 }
 
 function compactDetail(value: string): string {
-  const normalized = value.replace(/\s+/g, ' ').trim();
+  const normalized = value.replace(/\s+/g, ' ').trim()
+    .replace(/\b([a-z]{3,32}?)(?:\1){2,}\b/gi, '$1…')
+    .replace(/\b([a-z]{3,32})(?:\s+\1){2,}\b/gi, '$1…');
   return normalized.length <= 420 ? normalized : `…${normalized.slice(-419)}`;
 }
 
@@ -21,6 +23,7 @@ export function completionText(success: boolean, startedAt: number, now = Date.n
 
 export function toolProgressLabel(name: string, rawArguments: string): string {
   if (name === 'search_web') return 'Researching the web';
+  if (name === 'get_youtube_transcript') return 'Reading the video transcript';
   if (name === 'create_pdf') return 'Creating the PDF';
   if (name === 'send_file') return 'Sending the file';
   if (name === 'schedule_reminder') return 'Scheduling the reminder';
