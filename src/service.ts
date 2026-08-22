@@ -9,6 +9,7 @@ import type { WorkQueue } from './queue.js';
 import type { WebResearchService } from './research.js';
 import { answerIdentifiesRequestedUrl, isUrlFactCheck, safeConversationName } from './text.js';
 import type { StoredMessage } from './types.js';
+import { AntigravityUsageService } from './usage.js';
 
 export class BotService {
   constructor(
@@ -28,10 +29,13 @@ export class BotService {
     const command = rawCommand.toLowerCase();
     if (command === '/help') {
       const adminCommands = jid === config.adminJid ? '\n/add <number>\n/remove <number>' : '';
-      return `/status\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/researchpdf <topic>\n/reset [confirm]${adminCommands}`;
+      return `/status\n/usage\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/researchpdf <topic>\n/reset [confirm]${adminCommands}`;
     }
     if (command === '/status') {
       return `Chat: ${conversation.name}\nModel: ${conversation.model ?? this.proxy.defaultModel() ?? 'not available'}\nProxy: ${this.proxy.isHealthy() ? 'online' : 'offline'}\nAgent: Antigravity-style root (automatic)\nWorkspace: ${this.workspaceFor(jid, conversation.name)}\nQueue: ${this.queue.size()}`;
+    }
+    if (command === '/usage') {
+      return new AntigravityUsageService(config.antigravityDatabasePath, config.antigravityMasterKeyPath).report();
     }
     if (command === '/models' || (command === '/switch' && args.length === 0)) {
       const models = this.proxy.modelList();

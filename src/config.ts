@@ -34,6 +34,8 @@ export const config = {
   imageDir: path.join(dataDir, 'images'),
   pdfDir: path.join(dataDir, 'pdf-exports'),
   agentWorkspace: process.env.AGENT_WORKSPACE?.trim() || '/root/wa-agent',
+  antigravityDatabasePath: process.env.ANTIGRAVITY_DB_PATH?.trim() || '/var/lib/antigravity/.antigravity-agent/cloud_accounts.db',
+  antigravityMasterKeyPath: process.env.ANTIGRAVITY_MASTER_KEY_PATH?.trim() || '/var/lib/antigravity/.config/Antigravity Manager/.mk',
   databasePath: path.join(dataDir, 'bot.sqlite3'),
   maxQueue: intValue('MAX_QUEUE', 10),
   maxTurns: intValue('MAX_TURNS', 20),

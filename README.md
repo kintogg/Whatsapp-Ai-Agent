@@ -99,6 +99,7 @@ Connect your VNC client to `127.0.0.1:5900`, configure accounts and the proxy, t
 ```text
 /help
 /status
+/usage
 /models
 /switch [number|model-id]
 /chat list
