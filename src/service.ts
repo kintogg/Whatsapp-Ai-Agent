@@ -5,6 +5,7 @@ import { config, normalizeJid } from './config.js';
 import type { BotDatabase } from './database.js';
 import { renderResearchPdf } from './pdf.js';
 import type { ProxyClient } from './proxy-client.js';
+import { toolProgressLabel, type TaskProgress } from './progress.js';
 import type { WorkQueue } from './queue.js';
 import type { WebResearchService } from './research.js';
 import { answerIdentifiesRequestedUrl, isUrlFactCheck, safeConversationName } from './text.js';
@@ -101,9 +102,12 @@ export class BotService {
     respond: (text: string) => Promise<void>,
     sendFile: (path: string, filename: string, caption: string) => Promise<void>,
     onSettled: () => Promise<void> = async () => undefined,
+    progress?: TaskProgress,
   ): boolean {
     return this.queue.enqueue(async () => {
+      let succeeded = false;
       try {
+        await progress?.update('Thinking');
         const conversation = this.db.ensureUser(jid);
         const model = conversation.model ?? this.proxy.defaultModel();
         if (!model) {
@@ -118,13 +122,16 @@ export class BotService {
         const runtime = new AgentRuntime(this.webResearch, workspace);
         const factCheck = isUrlFactCheck(text);
         let usedWebSearch = false;
-        const executeTool = (name: string, argumentsJson: string): Promise<string> => {
+        const executeTool = async (name: string, argumentsJson: string): Promise<string> => {
           if (name === 'search_web') usedWebSearch = true;
-          return runtime.execute(name, argumentsJson, {
+          await progress?.update(toolProgressLabel(name, argumentsJson));
+          const result = await runtime.execute(name, argumentsJson, {
             sendFile,
             scheduleReminder: async (delaySeconds, message) =>
               this.db.scheduleReminder(jid, conversation.id, message, delaySeconds),
           });
+          await progress?.update('Reviewing the results');
+          return result;
         };
         const requestContext = factCheck ? [context.at(-1)!] : context;
         const requestConversation = factCheck ? { ...refreshed, summary: '', summaryThroughId: 0 } : refreshed;
@@ -143,10 +150,12 @@ export class BotService {
         }
         this.db.addMessage(conversation.id, 'assistant', answer);
         await respond(answer);
+        succeeded = true;
       } catch (error) {
         console.error('AI request failed:', error instanceof Error ? error.message : 'unknown error');
         await respond('I could not complete that request. Please try again shortly.');
       } finally {
+        await (succeeded ? progress?.complete() : progress?.fail())?.catch(() => undefined);
         await onSettled().catch(() => undefined);
       }
     });
@@ -158,10 +167,13 @@ export class BotService {
     respond: (text: string) => Promise<void>,
     sendDocument: (path: string, filename: string, caption: string) => Promise<void>,
     onSettled: () => Promise<void> = async () => undefined,
+    progress?: TaskProgress,
   ): boolean {
     return this.queue.enqueue(async () => {
       let pdfPath: string | null = null;
+      let succeeded = false;
       try {
+        await progress?.update('Understanding the request');
         const conversation = this.db.ensureUser(jid);
         const model = conversation.model ?? this.proxy.defaultModel();
         if (!model) {
@@ -173,17 +185,22 @@ export class BotService {
         const context = this.contextWindow(this.db.messages(conversation.id));
         const query = await this.proxy.resolveResearchQuery(model, request, context);
         if (!query) throw new Error('Could not determine a research topic');
-        await respond(`Researching “${query}” and preparing a sourced PDF…`);
+        await progress?.update('Researching the web');
         const sources = await this.webResearch.research(query);
+        await progress?.update('Writing the report');
         const report = await this.proxy.researchReport(model, query, sources);
         this.db.addMessage(conversation.id, 'assistant', report);
+        await progress?.update('Creating the PDF');
         pdfPath = await renderResearchPdf(report, this.pdfDir);
+        await progress?.update('Sending the PDF');
         await sendDocument(pdfPath, 'research-report.pdf', `Research report: ${query}\nSources used: ${sources.length}`);
+        succeeded = true;
       } catch (error) {
         console.error('PDF research failed:', error instanceof Error ? error.message : 'unknown error');
         await respond('I could not complete the web research PDF. Please try again shortly.');
       } finally {
         if (pdfPath) await fs.rm(pdfPath, { force: true }).catch(() => undefined);
+        await (succeeded ? progress?.complete() : progress?.fail())?.catch(() => undefined);
         await onSettled().catch(() => undefined);
       }
     });

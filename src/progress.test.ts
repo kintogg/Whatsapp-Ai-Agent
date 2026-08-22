@@ -1,0 +1,16 @@
+import { describe, expect, it } from 'vitest';
+import { completionText, progressText, toolProgressLabel } from './progress.js';
+
+describe('live progress formatting', () => {
+  it('shows elapsed time without exposing model reasoning', () => {
+    expect(progressText('Researching the web', 1_000, 46_000)).toBe('⏳ Researching the web… · 45s');
+    expect(completionText(true, 1_000, 66_000)).toBe('✅ Completed · 1m 5s');
+  });
+
+  it('maps real tool activity to useful status labels', () => {
+    expect(toolProgressLabel('search_web', '{}')).toBe('Researching the web');
+    expect(toolProgressLabel('shell_command', '{"command":"npm test"}')).toBe('Running tests');
+    expect(toolProgressLabel('shell_command', '{"command":"apt install ffmpeg"}')).toBe('Installing dependencies');
+    expect(toolProgressLabel('shell_command', '{"command":"rg TODO src"}')).toBe('Inspecting files');
+  });
+});

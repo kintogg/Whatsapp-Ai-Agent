@@ -7,6 +7,7 @@ import {
   makeWASocket,
   useMultiFileAuthState,
   type WAMessage,
+  type WAMessageKey,
   type WASocket,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
@@ -14,6 +15,7 @@ import { config } from './config.js';
 import type { BotDatabase } from './database.js';
 import { saveImageStream } from './images.js';
 import type { BotService } from './service.js';
+import { completionText, progressText, type TaskProgress } from './progress.js';
 import { markdownToWhatsApp, referencesRecentImage, researchPdfRequest, splitWhatsAppText } from './text.js';
 
 const logger = pino({ level: 'silent' });
@@ -53,6 +55,51 @@ function startTyping(socket: WASocket, jid: string): () => Promise<void> {
     stopped = true;
     clearInterval(timer);
     await socket.sendPresenceUpdate('paused', jid).catch(() => undefined);
+  };
+}
+
+function liveProgress(socket: WASocket, jid: string, quoted: WAMessage): TaskProgress {
+  const startedAt = Date.now();
+  let stage = 'Queued';
+  let key: WAMessageKey | undefined;
+  let stopped = false;
+  let updates = Promise.resolve();
+
+  const publish = (text: string): Promise<void> => {
+    updates = updates.then(async () => {
+      if (stopped && !key) return;
+      if (!key) {
+        const sent = await socket.sendMessage(jid, { text }, { quoted });
+        key = sent?.key;
+      } else {
+        await socket.sendMessage(jid, { text, edit: key });
+      }
+    }).catch(() => undefined);
+    return updates;
+  };
+  const initialTimer = setTimeout(() => void publish(progressText(stage, startedAt)), 1_500);
+  initialTimer.unref();
+  const ticker = setInterval(() => {
+    if (key && !stopped) void publish(progressText(stage, startedAt));
+  }, 10_000);
+  ticker.unref();
+
+  const finish = async (success: boolean, showResult: boolean): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(initialTimer);
+    clearInterval(ticker);
+    if (key && showResult) await publish(completionText(success, startedAt));
+    await updates;
+  };
+  return {
+    async update(nextStage: string): Promise<void> {
+      stage = nextStage;
+      if (key && !stopped) await publish(progressText(stage, startedAt));
+    },
+    complete: () => finish(true, true),
+    fail: () => finish(false, true),
+    cancel: () => finish(false, false),
   };
 }
 
@@ -140,8 +187,10 @@ async function handleMessage(socket: WASocket, db: BotDatabase, service: BotServ
       return;
     }
     const stopTyping = startTyping(socket, replyJid);
-    const accepted = service.enqueueResearchPdf(jid, researchRequest, send, sendFile, stopTyping);
+    const progress = liveProgress(socket, replyJid, message);
+    const accepted = service.enqueueResearchPdf(jid, researchRequest, send, sendFile, stopTyping, progress);
     if (!accepted) {
+      await progress.cancel();
       await stopTyping();
       await send('The request queue is full. Please try again in a moment.');
     }
@@ -191,8 +240,10 @@ async function handleMessage(socket: WASocket, db: BotDatabase, service: BotServ
     return;
   }
   const stopTyping = startTyping(socket, replyJid);
-  const accepted = service.enqueueQuestion(jid, text, imagePath, send, sendFile, stopTyping);
+  const progress = liveProgress(socket, replyJid, message);
+  const accepted = service.enqueueQuestion(jid, text, imagePath, send, sendFile, stopTyping, progress);
   if (!accepted) {
+    await progress.cancel();
     await stopTyping();
     await send('The request queue is full. Please try again in a moment.');
   }

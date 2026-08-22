@@ -9,7 +9,7 @@ A private, persistent AI agent that lives in WhatsApp, connected through [Bailey
 - Agentic tool loop with shell access, live web research, PDF generation, and WhatsApp file delivery
 - JPEG, PNG, and WebP questions with captions and reply-to-image follow-ups
 - Persistent, non-blocking reminders that survive service restarts
-- WhatsApp typing presence while requests are processed
+- WhatsApp typing presence plus an edited live progress message with elapsed time and real tool activity
 - Markdown-to-WhatsApp formatting and safe long-message chunking
 - SQLite WAL storage, duplicate-message protection, image expiry, queue limits, and graceful shutdown
 - Automatic model discovery through `/v1/models`
