@@ -68,8 +68,12 @@ export class BotService {
       }
     }
     if (command === '/chat' && args[0]?.toLowerCase() === 'use') {
-      const name = args.slice(1).join(' ');
-      return this.db.useConversation(jid, name) ? `Opened chat “${name}”.` : 'Chat not found. Send /chat list.';
+      const name = safeConversationName(args.slice(1).join(' '));
+      if (!name) {
+        return 'Use a name of 1–40 letters, numbers, spaces, dots, dashes, or underscores.';
+      }
+      const created = this.db.useOrCreateConversation(jid, name);
+      return created ? `Chat “${name}” did not exist, so I created and opened it.` : `Opened chat “${name}”.`;
     }
     if (command === '/reset' && args[0]?.toLowerCase() === 'confirm') {
       return this.db.confirmReset(jid) ? 'The active chat was cleared.' : 'Confirmation expired. Send /reset again.';

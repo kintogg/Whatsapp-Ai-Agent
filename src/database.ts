@@ -128,6 +128,16 @@ export class BotDatabase {
     return true;
   }
 
+  useOrCreateConversation(jid: string, name: string): boolean {
+    return this.db.transaction(() => {
+      const existing = this.db.prepare('SELECT id FROM conversations WHERE jid = ? AND name = ? COLLATE NOCASE')
+        .get(jid, name) as { id: number } | undefined;
+      const id = existing?.id ?? Number(this.db.prepare('INSERT INTO conversations (jid, name) VALUES (?, ?)').run(jid, name).lastInsertRowid);
+      this.db.prepare('UPDATE user_state SET active_conversation_id = ?, pending_image_path = NULL WHERE jid = ?').run(id, jid);
+      return !existing;
+    })();
+  }
+
   setModel(conversationId: number, model: string): void {
     this.db.prepare('UPDATE conversations SET model = ? WHERE id = ?').run(model, conversationId);
   }

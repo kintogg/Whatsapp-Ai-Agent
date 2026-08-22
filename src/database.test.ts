@@ -44,3 +44,19 @@ describe('access overrides', () => {
     db.close();
   });
 });
+
+describe('conversation selection', () => {
+  it('creates a missing chat and reuses it on later selections', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-chat-'));
+    temporaryDirectories.push(directory);
+    const db = new BotDatabase(path.join(directory, 'bot.sqlite3'));
+    const jid = '15551234567@s.whatsapp.net';
+    db.ensureUser(jid);
+
+    expect(db.useOrCreateConversation(jid, 'research')).toBe(true);
+    expect(db.activeConversation(jid)?.name).toBe('research');
+    expect(db.useOrCreateConversation(jid, 'RESEARCH')).toBe(false);
+    expect(db.listConversations(jid).filter((chat) => chat.name.toLowerCase() === 'research')).toHaveLength(1);
+    db.close();
+  });
+});
