@@ -148,7 +148,10 @@ export class BotService {
           );
         }
         if (factCheck && (!usedWebSearch || !answerIdentifiesRequestedUrl(text, answer))) {
-          answer = 'I could not reliably inspect that exact link, so I will not guess or answer about a different topic. Please send a screenshot or paste the post text and I can verify the claim.';
+          const fallback = 'I could not reliably inspect that exact link, so I will not guess or answer about a different topic. Please send a screenshot or paste the post text and I can verify the claim.';
+          this.db.addMessage(conversation.id, 'assistant', fallback);
+          await respond(fallback);
+          return;
         }
         this.db.addMessage(conversation.id, 'assistant', answer);
         await respond(answer);

@@ -77,7 +77,12 @@ export function referencesRecentImage(value: string): boolean {
 }
 
 export function isUrlFactCheck(value: string): boolean {
-  return /https?:\/\/\S+/i.test(value) && /\b(is this true|is that true|verify|fact[ -]?check|real or fake|legit)\b/i.test(value);
+  const text = value.trim();
+  if (/^(?:work\s+only|implement|add|create|modify|refactor|fix|update|write|build)\b/i.test(text)) return false;
+  const urls = [...text.matchAll(/https?:\/\/[^\s<>]+/gi)];
+  const intents = [...text.matchAll(/\b(is this true|is that true|verify|fact[ -]?check|real or fake|legit)\b/gi)];
+  return intents.some((intent) => urls.some((url) =>
+    Math.abs((intent.index ?? 0) - (url.index ?? 0)) <= 240));
 }
 
 export function answerIdentifiesRequestedUrl(request: string, answer: string): boolean {

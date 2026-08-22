@@ -52,7 +52,17 @@ describe('URL fact-check guards', () => {
 
   it('detects self-contained URL verification requests', () => {
     expect(isUrlFactCheck(request)).toBe(true);
+    expect(isUrlFactCheck('Please verify the claim at https://example.com/post')).toBe(true);
+    expect(isUrlFactCheck('https://example.com/post — is this legit?')).toBe(true);
     expect(isUrlFactCheck('summarize https://example.com/article')).toBe(false);
+  });
+
+  it('does not mistake coding specifications containing links for fact checks', () => {
+    const specification = `Work only inside /opt/wa-ai-bot. Verify the implementation with tests.
+Add URL fact-check handling and preserve unrelated work.
+Documentation: https://github.com/example/project`;
+    expect(isUrlFactCheck(specification)).toBe(false);
+    expect(isUrlFactCheck('Implement fact-check support for https://example.com/post')).toBe(false);
   });
 
   it('rejects an unrelated answer and accepts one identifying the linked source', () => {
