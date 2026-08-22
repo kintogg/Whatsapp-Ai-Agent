@@ -6,7 +6,7 @@ A private, persistent AI agent that lives in WhatsApp, connected through [Bailey
 
 - Allowlisted private users; groups, broadcasts, status messages, unknown users, and messages from the bot itself are ignored
 - Named conversations with independent context and per-chat model selection
-- Agentic tool loop with shell access, live web research, PDF generation, and WhatsApp file delivery
+- Pi agent-core harness with streamed reasoning/tool events, shell access, live web research, PDF generation, and WhatsApp file delivery
 - JPEG, PNG, and WebP questions with captions and reply-to-image follow-ups
 - Persistent, non-blocking reminders that survive service restarts
 - WhatsApp typing presence plus an edited live progress message with elapsed time and real tool activity

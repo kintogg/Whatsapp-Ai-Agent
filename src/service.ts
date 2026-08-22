@@ -137,12 +137,14 @@ export class BotService {
         const requestConversation = factCheck ? { ...refreshed, summary: '', summaryThroughId: 0 } : refreshed;
         let answer = await this.proxy.agentComplete(
           model, requestConversation, requestContext, imagePath, workspace, runtime.toolDefinitions(), executeTool,
+          (stage, detail) => progress?.update(stage, detail) ?? Promise.resolve(),
         );
         if (factCheck && (!usedWebSearch || !answerIdentifiesRequestedUrl(text, answer))) {
           console.warn('Rejected an ungrounded URL fact-check response; retrying with isolated context');
           usedWebSearch = false;
           answer = await this.proxy.agentComplete(
             model, requestConversation, requestContext, imagePath, workspace, runtime.toolDefinitions(), executeTool,
+            (stage, detail) => progress?.update(stage, detail) ?? Promise.resolve(),
           );
         }
         if (factCheck && (!usedWebSearch || !answerIdentifiesRequestedUrl(text, answer))) {

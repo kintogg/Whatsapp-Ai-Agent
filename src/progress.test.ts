@@ -4,6 +4,7 @@ import { completionText, progressText, toolProgressLabel } from './progress.js';
 describe('live progress formatting', () => {
   it('shows elapsed time without exposing model reasoning', () => {
     expect(progressText('Researching the web', 1_000, 46_000)).toBe('⏳ Researching the web… · 45s');
+    expect(progressText('Thinking', 1_000, 46_000, 'Checking  several\noptions')).toBe('⏳ Thinking… · 45s\nChecking several options');
     expect(completionText(true, 1_000, 66_000)).toBe('✅ Completed · 1m 5s');
   });
 

@@ -18,6 +18,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@earendil-works/pi-agent-core": "0.84.2",
+    "@earendil-works/pi-ai": "0.84.2",
     "@whiskeysockets/baileys": "7.0.0-rc14",
     "better-sqlite3": "13.0.3",
     "cheerio": "^1.2.0",

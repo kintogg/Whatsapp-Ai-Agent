@@ -1,12 +1,18 @@
 export interface TaskProgress {
-  update(stage: string): Promise<void>;
+  update(stage: string, detail?: string): Promise<void>;
   complete(): Promise<void>;
   fail(): Promise<void>;
   cancel(): Promise<void>;
 }
 
-export function progressText(stage: string, startedAt: number, now = Date.now()): string {
-  return `⏳ ${stage}… · ${formatElapsed(now - startedAt)}`;
+export function progressText(stage: string, startedAt: number, now = Date.now(), detail?: string): string {
+  const preview = detail ? `\n${compactDetail(detail)}` : '';
+  return `⏳ ${stage}… · ${formatElapsed(now - startedAt)}${preview}`;
+}
+
+function compactDetail(value: string): string {
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  return normalized.length <= 420 ? normalized : `…${normalized.slice(-419)}`;
 }
 
 export function completionText(success: boolean, startedAt: number, now = Date.now()): string {

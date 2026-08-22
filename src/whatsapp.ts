@@ -61,6 +61,7 @@ function startTyping(socket: WASocket, jid: string): () => Promise<void> {
 function liveProgress(socket: WASocket, jid: string, quoted: WAMessage): TaskProgress {
   const startedAt = Date.now();
   let stage = 'Queued';
+  let detail: string | undefined;
   let key: WAMessageKey | undefined;
   let stopped = false;
   let updates = Promise.resolve();
@@ -77,10 +78,10 @@ function liveProgress(socket: WASocket, jid: string, quoted: WAMessage): TaskPro
     }).catch(() => undefined);
     return updates;
   };
-  const initialTimer = setTimeout(() => void publish(progressText(stage, startedAt)), 1_500);
+  const initialTimer = setTimeout(() => void publish(progressText(stage, startedAt, Date.now(), detail)), 1_500);
   initialTimer.unref();
   const ticker = setInterval(() => {
-    if (key && !stopped) void publish(progressText(stage, startedAt));
+    if (key && !stopped) void publish(progressText(stage, startedAt, Date.now(), detail));
   }, 10_000);
   ticker.unref();
 
@@ -93,9 +94,10 @@ function liveProgress(socket: WASocket, jid: string, quoted: WAMessage): TaskPro
     await updates;
   };
   return {
-    async update(nextStage: string): Promise<void> {
+    async update(nextStage: string, nextDetail?: string): Promise<void> {
       stage = nextStage;
-      if (key && !stopped) await publish(progressText(stage, startedAt));
+      detail = nextDetail;
+      if (key && !stopped) await publish(progressText(stage, startedAt, Date.now(), detail));
     },
     complete: () => finish(true, true),
     fail: () => finish(false, true),
