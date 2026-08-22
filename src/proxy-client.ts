@@ -84,6 +84,7 @@ export class ProxyClient {
     const requestId = randomUUID();
     let systemPrompt = `You are an agentic coding assistant operating directly in the user's opened workspace: ${workspace}. ` +
         `Use the provided tools to inspect the environment, edit files, run commands, complete multi-step work, recover from errors, and verify results. ` +
+        `There is no tool-iteration or total task-duration limit: continue until the CURRENT REQUEST is actually complete, even when it requires many tool calls or hours of work. ` +
         `Tool execution is automatic and the shell runs as root. ` +
         `Always prioritize the message labeled CURRENT REQUEST. Do not repeat or resume an older task unless the current request explicitly asks you to. ` +
         `Use search_web for current or uncertain facts. For a YouTube summary, call get_youtube_transcript first and summarize only its transcript; if it reports unavailable, explain that captions could not be accessed and never replace the video with unrelated search results. Use create_pdf and send_file when a deliverable is requested. ` +

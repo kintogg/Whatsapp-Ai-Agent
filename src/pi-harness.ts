@@ -34,7 +34,6 @@ export class PiAgentHarness {
   async run(options: PiRunOptions): Promise<string> {
     const model = createAntigravityModel(options.modelId, this.baseUrl);
     const tools = adaptAgentTools(options.toolDefinitions, options.executeTool);
-    let toolTurns = 0;
     let thinking = '';
     let lastThinkingUpdate = 0;
     const agent = new Agent({
@@ -58,20 +57,6 @@ export class PiAgentHarness {
         },
       ),
       toolExecution: 'sequential',
-      prepareNextTurnWithContext: ({ context, toolResults }) => {
-        if (!toolResults.length || ++toolTurns < 12) return undefined;
-        return {
-          context: {
-            ...context,
-            tools: [],
-            messages: [...context.messages, {
-              role: 'user',
-              content: 'Stop calling tools and provide the final result now, including what you changed and the verification performed.',
-              timestamp: Date.now(),
-            }],
-          },
-        };
-      },
     });
 
     agent.subscribe(async (event) => {
