@@ -27,15 +27,27 @@ describe('AntigravityUsageService', () => {
     });
     const db = new Database(databasePath);
     db.exec('CREATE TABLE accounts (id TEXT, email TEXT, token_json TEXT, quota_json TEXT, status TEXT, created_at INTEGER)');
-    db.prepare('INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?)').run(
+    const insert = db.prepare('INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?)');
+    insert.run(
       'private-account-id', 'private@example.com', 'secret-token', encrypt(quota, key), 'active', 1,
     );
+    const secondQuota = JSON.stringify({
+      subscription_tier: 'PRO',
+      models: {
+        'gemini-3.1-pro': { percentage: 92, resetTime: new Date(Date.now() + 7_200_000).toISOString(), display_name: 'Gemini 3.1 Pro' },
+        'gemini-flash': { percentage: 80, display_name: 'Gemini Flash' },
+      },
+      quota_groups: [{ display_name: 'Gemini Models', buckets: [{ display_name: 'Weekly limit', remaining_fraction: 0.85, reset_time: new Date(Date.now() + 172_800_000).toISOString() }] }],
+    });
+    insert.run('another-private-id', 'another@example.com', 'another-token', encrypt(secondQuota, key), 'active', 2);
     db.close();
 
     const report = new AntigravityUsageService(databasePath, keyPath).report();
-    expect(report).toContain('Account 1 · PRO');
-    expect(report).toContain('Gemini 3.1 Pro: *98% remaining*');
-    expect(report).toContain('Weekly limit: *95% remaining*');
+    expect(report).toContain('Model averages across 2 accounts');
+    expect(report).toContain('Gemini 3.1 Pro: *95% avg remaining*');
+    expect(report).toContain('Gemini Flash: *80% avg remaining* · 1/2 accounts');
+    expect(report).toContain('Weekly limit: *90% avg remaining*');
+    expect(report).not.toContain('Account 1');
     expect(report).not.toContain('private@example.com');
     expect(report).not.toContain('private-account-id');
     expect(report).not.toContain('secret-token');

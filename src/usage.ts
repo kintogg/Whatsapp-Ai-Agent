@@ -28,7 +28,12 @@ interface QuotaData {
 
 interface AccountRow {
   quota_json: string | null;
-  status: string | null;
+}
+
+interface UsageAggregate {
+  name: string;
+  percentages: number[];
+  resetTimes: string[];
 }
 
 const ENCRYPTED_PREFIX = 'agm_enc_v1:';
@@ -54,57 +59,66 @@ export class AntigravityUsageService {
     const db = new Database(this.databasePath, { readonly: true, fileMustExist: true });
     let rows: AccountRow[];
     try {
-      rows = db.prepare(`SELECT quota_json, status FROM accounts ORDER BY created_at, id`).all() as AccountRow[];
+      rows = db.prepare(`SELECT quota_json FROM accounts ORDER BY created_at, id`).all() as AccountRow[];
     } finally {
       db.close();
     }
 
     try {
-      const sections = rows.map((row, index) => this.accountSection(index + 1, row, key));
+      const quotas = rows
+        .filter((row): row is { quota_json: string } => Boolean(row.quota_json))
+        .map((row) => JSON.parse(decryptQuota(row.quota_json, key)) as QuotaData);
       const updatedAt = fs.statSync(this.databasePath).mtime;
-      return `*Antigravity Usage*\n${rows.length} account${rows.length === 1 ? '' : 's'} · cached ${formatRelativeTime(updatedAt)}\n\n${sections.join('\n\n')}`;
+      return `*Antigravity Usage*\n${rows.length} account${rows.length === 1 ? '' : 's'} · cached ${formatRelativeTime(updatedAt)}\n\n${this.aggregateReport(quotas, rows.length)}`;
     } finally {
       key.fill(0);
     }
   }
 
-  private accountSection(number: number, row: AccountRow, key: Buffer): string {
-    if (!row.quota_json) return `*Account ${number}*\nNo quota snapshot available.`;
-    const quota = JSON.parse(decryptQuota(row.quota_json, key)) as QuotaData;
-    const tier = quota.subscription_tier?.trim() || 'Unknown tier';
-    const status = row.status && row.status !== 'active' ? ` · ${row.status.replace(/_/g, ' ')}` : '';
-    const lines = [`*Account ${number} · ${tier}*${status}`];
+  private aggregateReport(quotas: QuotaData[], accountCount: number): string {
+    const models = new Map<string, UsageAggregate>();
+    const buckets = new Map<string, UsageAggregate>();
 
-    const modelGroups = new Map<string, { names: string[]; percentage: number; reset: string }>();
-    const models = Object.entries(quota.models ?? {}).sort((left, right) =>
-      modelName(left[0], left[1]).localeCompare(modelName(right[0], right[1])));
-    for (const [id, model] of models) {
-      if (!Number.isFinite(model.percentage)) continue;
-      const label = modelName(id, model);
-      const percentage = Math.round(model.percentage!);
-      const reset = formatReset(model.resetTime);
-      const signature = `${percentage}|${reset}`;
-      const existing = modelGroups.get(signature);
-      if (existing) existing.names.push(label);
-      else modelGroups.set(signature, { names: [label], percentage, reset });
-    }
-    for (const group of modelGroups.values()) {
-      const label = group.names.length <= 2 ? group.names.join(', ') : `${group.names.length} model quotas`;
-      lines.push(`• ${label}: *${group.percentage}% remaining*${group.reset}`);
-    }
-
-    for (const group of quota.quota_groups ?? []) {
-      const groupName = group.display_name?.trim() || 'Detailed quota';
-      for (const bucket of group.buckets ?? []) {
-        if (!Number.isFinite(bucket.remaining_fraction)) continue;
-        const bucketName = bucket.display_name?.trim() || readableWindow(bucket.window);
-        lines.push(`• ${groupName} — ${bucketName}: *${Math.round(bucket.remaining_fraction! * 100)}% remaining*${formatReset(bucket.reset_time)}`);
+    for (const quota of quotas) {
+      for (const [id, model] of Object.entries(quota.models ?? {})) {
+        if (!Number.isFinite(model.percentage)) continue;
+        addAggregate(models, id, modelName(id, model), model.percentage!, model.resetTime);
+      }
+      for (const group of quota.quota_groups ?? []) {
+        const groupName = group.display_name?.trim() || 'Detailed quota';
+        for (const bucket of group.buckets ?? []) {
+          if (!Number.isFinite(bucket.remaining_fraction)) continue;
+          const bucketName = bucket.display_name?.trim() || readableWindow(bucket.window);
+          const name = `${groupName} — ${bucketName}`;
+          addAggregate(buckets, name, name, bucket.remaining_fraction! * 100, bucket.reset_time);
+        }
       }
     }
 
-    if (lines.length === 1) lines.push('No quota details available.');
-    return lines.join('\n');
+    const modelLines = [...models.values()]
+      .sort((left, right) => left.name.localeCompare(right.name))
+      .map((item) => aggregateLine(item, accountCount));
+    const bucketLines = [...buckets.values()]
+      .sort((left, right) => left.name.localeCompare(right.name))
+      .map((item) => aggregateLine(item, accountCount));
+    const sections: string[] = [];
+    sections.push(modelLines.length ? `*Model averages across ${accountCount} accounts*\n${modelLines.join('\n')}` : '*Model averages*\nNo model quotas available.');
+    if (bucketLines.length) sections.push(`*Detailed quota averages*\n${bucketLines.join('\n')}`);
+    return sections.join('\n\n');
   }
+}
+
+function addAggregate(target: Map<string, UsageAggregate>, key: string, name: string, percentage: number, resetTime?: string): void {
+  const item = target.get(key) ?? { name, percentages: [], resetTimes: [] };
+  item.percentages.push(percentage);
+  if (resetTime) item.resetTimes.push(resetTime);
+  target.set(key, item);
+}
+
+function aggregateLine(item: UsageAggregate, accountCount: number): string {
+  const average = Math.round(item.percentages.reduce((sum, value) => sum + value, 0) / item.percentages.length);
+  const coverage = item.percentages.length === accountCount ? '' : ` · ${item.percentages.length}/${accountCount} accounts`;
+  return `• ${item.name}: *${average}% avg remaining*${coverage}${formatNextReset(item.resetTimes)}`;
 }
 
 function decryptQuota(value: string, key: Buffer): string {
@@ -128,11 +142,10 @@ function readableWindow(window?: string): string {
   return window.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function formatReset(value?: string): string {
-  if (!value) return '';
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '';
-  return ` · resets ${formatDuration(date.getTime() - Date.now())}`;
+function formatNextReset(values: string[]): string {
+  const timestamps = values.map((value) => new Date(value).getTime()).filter(Number.isFinite);
+  if (!timestamps.length) return '';
+  return ` · next reset ${formatDuration(Math.min(...timestamps) - Date.now())}`;
 }
 
 function formatRelativeTime(date: Date): string {
