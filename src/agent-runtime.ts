@@ -9,6 +9,7 @@ export interface AgentCallbacks {
   sendFile(path: string, filename: string, caption: string): Promise<void>;
   scheduleReminder(delaySeconds: number, message: string): Promise<number>;
   startBackgroundJob(command: string, cwd: string): Promise<string>;
+  deferBotRestart(): Promise<void>;
 }
 
 export class AgentRuntime {
@@ -48,10 +49,11 @@ export class AgentRuntime {
         command: { type: 'string' },
         cwd: { type: 'string', description: `Working directory; relative paths resolve inside ${this.workspace}.` },
       }, ['command']),
+      tool('defer_bot_restart', 'Request a wa-ai-bot.service restart after the final WhatsApp response and progress update have been delivered. Use this only after changes are built and verified. Never restart or stop the bot through shell_command or start_background_job.', {}, []),
     ];
   }
 
-  async execute(name: string, rawArguments: string, callbacks: AgentCallbacks): Promise<string> {
+  async execute(name: string, rawArguments: string, callbacks: AgentCallbacks, signal?: AbortSignal): Promise<string> {
     let args: Record<string, unknown>;
     try {
       args = rawArguments ? JSON.parse(rawArguments) as Record<string, unknown> : {};
@@ -59,7 +61,8 @@ export class AgentRuntime {
       return JSON.stringify({ error: 'Tool arguments were not valid JSON' });
     }
     try {
-      if (name === 'shell_command' || name === 'run_command') return await this.runCommand(args);
+      if (signal?.aborted) throw new Error('Request stopped by user');
+      if (name === 'shell_command' || name === 'run_command') return await this.runCommand(args, signal);
       if (name === 'read_file') return await this.readFile(args);
       if (name === 'write_file') return await this.writeFile(args);
       if (name === 'list_files') return await this.listFiles(args);
@@ -69,6 +72,7 @@ export class AgentRuntime {
       if (name === 'send_file') return await this.sendFile(args, callbacks);
       if (name === 'schedule_reminder') return await this.scheduleReminder(args, callbacks);
       if (name === 'start_background_job') return await this.startBackgroundJob(args, callbacks);
+      if (name === 'defer_bot_restart') { await callbacks.deferBotRestart(); return JSON.stringify({ scheduled_after_reply: true }); }
       return JSON.stringify({ error: `Unknown tool: ${name}` });
     } catch (error) {
       return JSON.stringify({ error: error instanceof Error ? error.message : 'Tool failed' });
@@ -80,9 +84,12 @@ export class AgentRuntime {
     return path.isAbsolute(requested) ? path.normalize(requested) : path.resolve(this.workspace, requested);
   }
 
-  private async runCommand(args: Record<string, unknown>): Promise<string> {
+  private async runCommand(args: Record<string, unknown>, requestSignal?: AbortSignal): Promise<string> {
     const command = typeof args.command === 'string' ? args.command : '';
     if (!command) throw new Error('command is required');
+    if (isBotServiceControlCommand(command)) {
+      throw new Error('Direct control of wa-ai-bot.service is blocked during an active request. Finish verification, then call defer_bot_restart.');
+    }
     const cwd = this.resolve(args.cwd);
     await fs.mkdir(cwd, { recursive: true });
     const timeoutMs = typeof args.timeout_seconds === 'number'
@@ -96,6 +103,7 @@ export class AgentRuntime {
       let stdout = '';
       let stderr = '';
       let timedOut = false;
+      let aborted = false;
       const append = (current: string, chunk: Buffer): string => {
         if (current.length >= 100_000) return current;
         const next = current + chunk.toString('utf8');
@@ -109,13 +117,22 @@ export class AgentRuntime {
           try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
         }
       }, timeoutMs);
+      const stop = (): void => {
+        aborted = true;
+        if (child.pid) {
+          try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+        }
+      };
+      requestSignal?.addEventListener('abort', stop, { once: true });
       child.once('error', (error) => {
         if (timer) clearTimeout(timer);
+        requestSignal?.removeEventListener('abort', stop);
         resolve(JSON.stringify({ error: error.message, cwd }));
       });
       child.once('close', (code, signal) => {
         if (timer) clearTimeout(timer);
-        resolve(JSON.stringify({ exit_code: code, signal, timed_out: timedOut, cwd, stdout, stderr }));
+        requestSignal?.removeEventListener('abort', stop);
+        resolve(JSON.stringify({ exit_code: code, signal, timed_out: timedOut, aborted, cwd, stdout, stderr }));
       });
     });
   }
@@ -225,6 +242,13 @@ export class AgentRuntime {
     const id = await callbacks.startBackgroundJob(args.command.trim(), this.resolve(args.cwd));
     return JSON.stringify({ started: true, job_id: id });
   }
+}
+
+export function isBotServiceControlCommand(command: string): boolean {
+  const normalized = command.toLowerCase().replace(/\s+/g, ' ');
+  if (!/(?:wa-ai-bot|wa_ai_bot)(?:\.service)?/.test(normalized)) return false;
+  return /\b(?:systemctl|service|pkill|killall)\b/.test(normalized) &&
+    /\b(?:stop|restart|try-restart|reload-or-restart|kill|terminate)\b/.test(normalized);
 }
 
 async function spawnCaptured(command: string, args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {

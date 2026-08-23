@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { AgentRuntime } from './agent-runtime.js';
+import { spawn } from 'node:child_process';
+import { AgentRuntime, isBotServiceControlCommand } from './agent-runtime.js';
+import type { AbortManager } from './abort.js';
 import { config, normalizeJid } from './config.js';
 import type { BotDatabase } from './database.js';
 import type { JobManager } from './jobs.js';
@@ -21,6 +23,7 @@ export class BotService {
     private readonly queue: WorkQueue,
     private readonly webResearch: WebResearchService,
     private readonly jobs: JobManager,
+    private readonly aborts: AbortManager,
     private readonly agentWorkspace: string,
     private readonly pdfDir: string,
     private readonly maxTurns: number,
@@ -33,7 +36,7 @@ export class BotService {
     const command = rawCommand.toLowerCase();
     if (command === '/help') {
       const adminCommands = jid === config.adminJid ? '\n/add <number>\n/remove <number>' : '';
-      return `/status\n/usage\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/jobs\n/job <id>\n/cancel <id>\n/researchpdf <topic>\n/reset [confirm]${adminCommands}`;
+      return `/status\n/usage\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/jobs\n/job <id>\n/cancel <id>\n/stop\n/researchpdf <topic>\n/reset [confirm]${adminCommands}`;
     }
     if (command === '/status') {
       return `Chat: ${conversation.name}\nModel: ${conversation.model ?? this.proxy.defaultModel() ?? 'not available'}\nProxy: ${this.proxy.isHealthy() ? 'online' : 'offline'}\nAgent: Antigravity-style root (automatic)\nWorkspace: ${this.workspaceFor(jid, conversation.name)}\nQueue: ${this.queue.size()}`;
@@ -61,6 +64,9 @@ export class BotService {
       } catch (error) {
         return error instanceof Error ? error.message : 'Could not cancel the job.';
       }
+    }
+    if (command === '/stop') {
+      return this.aborts.stop(jid) ? 'Stopping your active request…' : 'You have no active request to stop.';
     }
     if (command === '/models' || (command === '/switch' && args.length === 0)) {
       const models = this.proxy.modelList();
@@ -130,6 +136,9 @@ export class BotService {
   ): boolean {
     return this.queue.enqueue(async () => {
       let succeeded = false;
+      let stopped = false;
+      let restartRequested = false;
+      let abortController: AbortController | null = null;
       try {
         await progress?.update('Thinking');
         const conversation = this.db.ensureUser(jid);
@@ -144,6 +153,8 @@ export class BotService {
         const context = this.contextWindow(this.db.messages(conversation.id));
         const workspace = this.workspaceFor(jid, refreshed.name);
         const runtime = new AgentRuntime(this.webResearch, workspace);
+        const controller = this.aborts.register(jid, conversation.id);
+        abortController = controller;
         const factCheck = isUrlFactCheck(text);
         let usedWebSearch = false;
         const executeTool = async (name: string, argumentsJson: string): Promise<string> => {
@@ -153,9 +164,12 @@ export class BotService {
             sendFile,
             scheduleReminder: async (delaySeconds, message) =>
               this.db.scheduleReminder(jid, conversation.id, message, delaySeconds),
-            startBackgroundJob: async (command, cwd) =>
-              (await this.jobs.start(jid, conversation.id, command, cwd)).id,
-          });
+            startBackgroundJob: async (command, cwd) => {
+              if (isBotServiceControlCommand(command)) throw new Error('Use defer_bot_restart for wa-ai-bot.service.');
+              return (await this.jobs.start(jid, conversation.id, command, cwd)).id;
+            },
+            deferBotRestart: async () => { restartRequested = true; },
+          }, controller.signal);
           await progress?.update('Reviewing the results');
           return result;
         };
@@ -163,14 +177,22 @@ export class BotService {
         const requestConversation = factCheck ? { ...refreshed, summary: '', summaryThroughId: 0 } : refreshed;
         let answer = await this.proxy.agentComplete(
           model, requestConversation, requestContext, imagePath, workspace, runtime.toolDefinitions(), executeTool,
-          (stage, detail) => progress?.update(stage, detail) ?? Promise.resolve(),
+          (stage, detail) => {
+            this.aborts.updateStage(jid, stage);
+            return progress?.update(stage, detail) ?? Promise.resolve();
+          },
+          controller.signal,
         );
         if (factCheck && (!usedWebSearch || !answerIdentifiesRequestedUrl(text, answer))) {
           console.warn('Rejected an ungrounded URL fact-check response; retrying with isolated context');
           usedWebSearch = false;
           answer = await this.proxy.agentComplete(
             model, requestConversation, requestContext, imagePath, workspace, runtime.toolDefinitions(), executeTool,
-            (stage, detail) => progress?.update(stage, detail) ?? Promise.resolve(),
+            (stage, detail) => {
+              this.aborts.updateStage(jid, stage);
+              return progress?.update(stage, detail) ?? Promise.resolve();
+            },
+            controller.signal,
           );
         }
         if (factCheck && (!usedWebSearch || !answerIdentifiesRequestedUrl(text, answer))) {
@@ -183,11 +205,18 @@ export class BotService {
         await respond(answer);
         succeeded = true;
       } catch (error) {
+        if (abortController?.signal.aborted) {
+          stopped = true;
+          return;
+        }
         console.error('AI request failed:', error instanceof Error ? error.message : 'unknown error');
         await respond('I could not complete that request. Please try again shortly.');
       } finally {
-        await (succeeded ? progress?.complete() : progress?.fail())?.catch(() => undefined);
+        if (abortController) this.aborts.clear(jid, abortController);
+        await (stopped ? progress?.cancel() : succeeded ? progress?.complete() : progress?.fail())?.catch(() => undefined);
         await onSettled().catch(() => undefined);
+        if (succeeded && restartRequested) await deferSelfRestart().catch((error) =>
+          console.error('Deferred bot restart failed:', error instanceof Error ? error.message : 'unknown error'));
       }
     });
   }
@@ -298,4 +327,18 @@ function formatJobDuration(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+async function deferSelfRestart(): Promise<void> {
+  const unit = `wa-ai-self-restart-${Date.now()}`;
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn('systemd-run', [
+      `--unit=${unit}`, '--quiet', '--collect', '--on-active=5s',
+      '/bin/systemctl', 'restart', 'wa-ai-bot.service',
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
+    child.once('error', reject);
+    child.once('close', (code) => code === 0 ? resolve() : reject(new Error(stderr || `systemd-run exited ${code}`)));
+  });
 }

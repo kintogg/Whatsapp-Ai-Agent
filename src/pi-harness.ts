@@ -15,6 +15,7 @@ interface ToolDefinition {
 }
 
 export interface PiRunOptions {
+  signal?: AbortSignal;
   modelId: string;
   systemPrompt: string;
   prompt: string;
@@ -87,7 +88,15 @@ export class PiAgentHarness {
       data: (await fs.readFile(options.imagePath)).toString('base64'),
       mimeType: 'image/jpeg',
     }] : [];
-    await agent.prompt(options.prompt, images);
+    const abort = (): void => agent.abort();
+    if (options.signal?.aborted) throw new Error('Request stopped by user');
+    options.signal?.addEventListener('abort', abort, { once: true });
+    try {
+      await agent.prompt(options.prompt, images);
+    } finally {
+      options.signal?.removeEventListener('abort', abort);
+    }
+    if (options.signal?.aborted) throw new Error('Request stopped by user');
     const final = [...agent.state.messages].reverse().find((message) => message.role === 'assistant');
     if (!final || final.role !== 'assistant') throw new Error(agent.state.errorMessage || 'Pi returned no assistant message');
     if (final.stopReason === 'error' || final.stopReason === 'aborted') {

@@ -6,6 +6,7 @@ import { ProxyClient } from './proxy-client.js';
 import { WorkQueue } from './queue.js';
 import { WebResearchService } from './research.js';
 import { JobManager } from './jobs.js';
+import { AbortManager } from './abort.js';
 import { BotService } from './service.js';
 import { startWhatsApp } from './whatsapp.js';
 
@@ -30,7 +31,8 @@ cleanupTimer.unref();
 const queue = new WorkQueue(config.maxQueue);
 const webResearch = new WebResearchService();
 const jobs = new JobManager(db, path.join(config.dataDir, 'jobs'));
-const service = new BotService(db, proxy, queue, webResearch, jobs, config.agentWorkspace, config.pdfDir, config.maxTurns, config.maxContextChars);
+const aborts = new AbortManager();
+const service = new BotService(db, proxy, queue, webResearch, jobs, aborts, config.agentWorkspace, config.pdfDir, config.maxTurns, config.maxContextChars);
 const whatsapp = await startWhatsApp(db, service);
 let checkingJobs = false;
 const checkJobs = async (): Promise<void> => {

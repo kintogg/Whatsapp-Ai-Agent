@@ -28,6 +28,7 @@ export function toolProgressLabel(name: string, rawArguments: string): string {
   if (name === 'send_file') return 'Sending the file';
   if (name === 'schedule_reminder') return 'Scheduling the reminder';
   if (name === 'start_background_job') return 'Starting a background job';
+  if (name === 'defer_bot_restart') return 'Scheduling a safe restart';
   if (name === 'read_file') return 'Reading files';
   if (name === 'write_file') return 'Editing files';
   if (name === 'list_files') return 'Inspecting the workspace';

@@ -42,6 +42,7 @@ const answer = await proxy.agentComplete(
     sendFile: async () => undefined,
     scheduleReminder: async () => 1,
     startBackgroundJob: async () => 'smoke-job',
+    deferBotRestart: async () => undefined,
   }),
 );
 try {

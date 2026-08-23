@@ -111,6 +111,7 @@ Connect your VNC client to `127.0.0.1:5900`, configure accounts and the proxy, t
 /jobs
 /job <id>
 /cancel <id>
+/stop
 /researchpdf <topic>
 /reset [confirm]
 /add <country-code-and-number>   (main admin only)
