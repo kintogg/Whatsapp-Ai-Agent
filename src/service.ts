@@ -3,6 +3,7 @@ import path from 'node:path';
 import { AgentRuntime } from './agent-runtime.js';
 import { config, normalizeJid } from './config.js';
 import type { BotDatabase } from './database.js';
+import type { JobManager } from './jobs.js';
 import { renderResearchPdf } from './pdf.js';
 import type { ProxyClient } from './proxy-client.js';
 import { toolProgressLabel, type TaskProgress } from './progress.js';
@@ -10,6 +11,7 @@ import type { WorkQueue } from './queue.js';
 import type { WebResearchService } from './research.js';
 import { answerIdentifiesRequestedUrl, isUrlFactCheck, safeConversationName } from './text.js';
 import type { StoredMessage } from './types.js';
+import type { BackgroundJob } from './types.js';
 import { AntigravityUsageService } from './usage.js';
 
 export class BotService {
@@ -18,25 +20,47 @@ export class BotService {
     private readonly proxy: ProxyClient,
     private readonly queue: WorkQueue,
     private readonly webResearch: WebResearchService,
+    private readonly jobs: JobManager,
     private readonly agentWorkspace: string,
     private readonly pdfDir: string,
     private readonly maxTurns: number,
     private readonly maxChars: number,
   ) {}
 
-  command(jid: string, text: string): string | null {
+  async command(jid: string, text: string): Promise<string | null> {
     const conversation = this.db.ensureUser(jid);
     const [rawCommand = '', ...args] = text.trim().split(/\s+/);
     const command = rawCommand.toLowerCase();
     if (command === '/help') {
       const adminCommands = jid === config.adminJid ? '\n/add <number>\n/remove <number>' : '';
-      return `/status\n/usage\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/researchpdf <topic>\n/reset [confirm]${adminCommands}`;
+      return `/status\n/usage\n/models\n/switch [number|model-id]\n/chat list\n/chat new <name>\n/chat use <name>\n/jobs\n/job <id>\n/cancel <id>\n/researchpdf <topic>\n/reset [confirm]${adminCommands}`;
     }
     if (command === '/status') {
       return `Chat: ${conversation.name}\nModel: ${conversation.model ?? this.proxy.defaultModel() ?? 'not available'}\nProxy: ${this.proxy.isHealthy() ? 'online' : 'offline'}\nAgent: Antigravity-style root (automatic)\nWorkspace: ${this.workspaceFor(jid, conversation.name)}\nQueue: ${this.queue.size()}`;
     }
     if (command === '/usage') {
       return new AntigravityUsageService(config.antigravityDatabasePath, config.antigravityMasterKeyPath).report();
+    }
+    if (command === '/jobs') {
+      const jobs = this.jobs.list(jid, jid === config.adminJid);
+      return jobs.length ? jobs.map(formatJobLine).join('\n') : 'No background jobs found.';
+    }
+    if (command === '/job') {
+      try {
+        const job = this.jobs.resolve(args[0] ?? '', jid, jid === config.adminJid);
+        const output = await this.jobs.liveOutput(job);
+        return formatJobDetails(job, output);
+      } catch (error) {
+        return error instanceof Error ? error.message : 'Could not inspect the job.';
+      }
+    }
+    if (command === '/cancel') {
+      try {
+        const job = await this.jobs.cancel(args[0] ?? '', jid, jid === config.adminJid);
+        return `Cancelled job ${shortJobId(job.id)}.`;
+      } catch (error) {
+        return error instanceof Error ? error.message : 'Could not cancel the job.';
+      }
     }
     if (command === '/models' || (command === '/switch' && args.length === 0)) {
       const models = this.proxy.modelList();
@@ -129,6 +153,8 @@ export class BotService {
             sendFile,
             scheduleReminder: async (delaySeconds, message) =>
               this.db.scheduleReminder(jid, conversation.id, message, delaySeconds),
+            startBackgroundJob: async (command, cwd) =>
+              (await this.jobs.start(jid, conversation.id, command, cwd)).id,
           });
           await progress?.update('Reviewing the results');
           return result;
@@ -249,4 +275,27 @@ export class BotService {
       // A failed memory compaction must not block the user's actual response.
     }
   }
+}
+
+function shortJobId(id: string): string {
+  return id.slice(0, 8);
+}
+
+function formatJobLine(job: BackgroundJob): string {
+  const command = job.command.replace(/\s+/g, ' ').slice(0, 80);
+  return `${shortJobId(job.id)} · ${job.status} · ${command}`;
+}
+
+function formatJobDetails(job: BackgroundJob, output: string): string {
+  const elapsed = Math.max(0, (job.completedAt ?? Math.floor(Date.now() / 1000)) - job.startedAt);
+  const outputText = output.trim() ? `\n\nOutput tail:\n\`\`\`\n${output.slice(-3500)}\n\`\`\`` : '';
+  return `Job: ${shortJobId(job.id)}\nStatus: ${job.status}\nElapsed: ${formatJobDuration(elapsed)}\n` +
+    `Exit code: ${job.exitCode ?? '—'}\nWorkspace: ${job.workspace}\nCommand: ${job.command.slice(0, 1000)}${outputText}`;
+}
+
+function formatJobDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }

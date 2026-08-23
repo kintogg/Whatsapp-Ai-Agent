@@ -9,6 +9,7 @@ A private, persistent AI agent that lives in WhatsApp, connected through [Bailey
 - Pi agent-core harness with streamed reasoning/tool events, shell access, live web research, PDF generation, and WhatsApp file delivery
 - JPEG, PNG, and WebP questions with captions and reply-to-image follow-ups
 - Persistent, non-blocking reminders that survive service restarts
+- Persistent systemd background jobs for multi-hour commands, with restart recovery and completion notifications
 - WhatsApp typing presence plus an edited live progress message with elapsed time and real tool activity
 - Markdown-to-WhatsApp formatting and safe long-message chunking
 - SQLite WAL storage, duplicate-message protection, image expiry, queue limits, and graceful shutdown
@@ -107,6 +108,9 @@ Connect your VNC client to `127.0.0.1:5900`, configure accounts and the proxy, t
 /chat list
 /chat new <name>
 /chat use <name>
+/jobs
+/job <id>
+/cancel <id>
 /researchpdf <topic>
 /reset [confirm]
 /add <country-code-and-number>   (main admin only)
@@ -118,6 +122,7 @@ Natural-language requests can use tools automatically. Examples:
 ```text
 Research Layer 2 rollups and send the result as a PDF.
 Remind me in 20 minutes to check the deployment.
+Run this training command as a background job and tell me when it finishes.
 Create a file in this chat's workspace and send it to me.
 ```
 

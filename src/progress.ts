@@ -27,6 +27,7 @@ export function toolProgressLabel(name: string, rawArguments: string): string {
   if (name === 'create_pdf') return 'Creating the PDF';
   if (name === 'send_file') return 'Sending the file';
   if (name === 'schedule_reminder') return 'Scheduling the reminder';
+  if (name === 'start_background_job') return 'Starting a background job';
   if (name === 'read_file') return 'Reading files';
   if (name === 'write_file') return 'Editing files';
   if (name === 'list_files') return 'Inspecting the workspace';

@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { config } from './config.js';
 import { BotDatabase } from './database.js';
 import { ProxyClient } from './proxy-client.js';
 import { WorkQueue } from './queue.js';
 import { WebResearchService } from './research.js';
+import { JobManager } from './jobs.js';
 import { BotService } from './service.js';
 import { startWhatsApp } from './whatsapp.js';
 
@@ -27,8 +29,35 @@ cleanupTimer.unref();
 
 const queue = new WorkQueue(config.maxQueue);
 const webResearch = new WebResearchService();
-const service = new BotService(db, proxy, queue, webResearch, config.agentWorkspace, config.pdfDir, config.maxTurns, config.maxContextChars);
+const jobs = new JobManager(db, path.join(config.dataDir, 'jobs'));
+const service = new BotService(db, proxy, queue, webResearch, jobs, config.agentWorkspace, config.pdfDir, config.maxTurns, config.maxContextChars);
 const whatsapp = await startWhatsApp(db, service);
+let checkingJobs = false;
+const checkJobs = async (): Promise<void> => {
+  if (checkingJobs) return;
+  checkingJobs = true;
+  try {
+    await jobs.reconcile();
+    for (const job of jobs.pendingNotifications()) {
+      const duration = Math.max(0, (job.completedAt ?? Math.floor(Date.now() / 1000)) - job.startedAt);
+      const output = job.outputTail.trim().slice(-3000);
+      const details = output ? `\n\nOutput tail:\n\`\`\`\n${output}\n\`\`\`` : '';
+      try {
+        await whatsapp.sendText(job.ownerJid,
+          `Background job ${job.id.slice(0, 8)} ${job.status} after ${formatDuration(duration)}.` +
+          `\nExit code: ${job.exitCode ?? '—'}${details}`);
+        jobs.markNotified(job.id);
+      } catch (error) {
+        console.error('Job notification failed:', error instanceof Error ? error.message : 'unknown error');
+      }
+    }
+  } finally {
+    checkingJobs = false;
+  }
+};
+await checkJobs();
+const jobTimer = setInterval(() => void checkJobs(), 5_000);
+jobTimer.unref();
 let deliveringReminders = false;
 const deliverReminders = async (): Promise<void> => {
   if (deliveringReminders) return;
@@ -54,9 +83,17 @@ const shutdown = (): void => {
   clearInterval(refreshTimer);
   clearInterval(cleanupTimer);
   clearInterval(reminderTimer);
+  clearInterval(jobTimer);
   whatsapp.stop();
   db.close();
   process.exit(0);
 };
 process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}

@@ -30,3 +30,20 @@ export interface ImageReference {
   path: string;
   mimeType: string;
 }
+
+export type BackgroundJobStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface BackgroundJob {
+  id: string;
+  ownerJid: string;
+  conversationId: number;
+  command: string;
+  workspace: string;
+  systemdUnit: string;
+  status: BackgroundJobStatus;
+  startedAt: number;
+  completedAt: number | null;
+  exitCode: number | null;
+  outputTail: string;
+  notifiedAt: number | null;
+}

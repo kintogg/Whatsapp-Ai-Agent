@@ -8,6 +8,7 @@ import type { WebResearchService } from './research.js';
 export interface AgentCallbacks {
   sendFile(path: string, filename: string, caption: string): Promise<void>;
   scheduleReminder(delaySeconds: number, message: string): Promise<number>;
+  startBackgroundJob(command: string, cwd: string): Promise<string>;
 }
 
 export class AgentRuntime {
@@ -43,6 +44,10 @@ export class AgentRuntime {
         delay_seconds: { type: 'integer', minimum: 1, maximum: 31536000 },
         message: { type: 'string', description: 'The reminder text to send when the timer expires.' },
       }, ['delay_seconds', 'message']),
+      tool('start_background_job', 'Start a persistent command as a systemd job and return immediately. Use this for commands expected to run longer than a normal agent turn. Completion is monitored and delivered to WhatsApp automatically.', {
+        command: { type: 'string' },
+        cwd: { type: 'string', description: `Working directory; relative paths resolve inside ${this.workspace}.` },
+      }, ['command']),
     ];
   }
 
@@ -63,6 +68,7 @@ export class AgentRuntime {
       if (name === 'create_pdf') return await this.createPdf(args);
       if (name === 'send_file') return await this.sendFile(args, callbacks);
       if (name === 'schedule_reminder') return await this.scheduleReminder(args, callbacks);
+      if (name === 'start_background_job') return await this.startBackgroundJob(args, callbacks);
       return JSON.stringify({ error: `Unknown tool: ${name}` });
     } catch (error) {
       return JSON.stringify({ error: error instanceof Error ? error.message : 'Tool failed' });
@@ -212,6 +218,12 @@ export class AgentRuntime {
     const delaySeconds = Math.min(31_536_000, Math.max(1, Math.floor(args.delay_seconds)));
     const id = await callbacks.scheduleReminder(delaySeconds, args.message.trim().slice(0, 4000));
     return JSON.stringify({ scheduled: true, reminder_id: id, due_in_seconds: delaySeconds });
+  }
+
+  private async startBackgroundJob(args: Record<string, unknown>, callbacks: AgentCallbacks): Promise<string> {
+    if (typeof args.command !== 'string' || !args.command.trim()) throw new Error('command is required');
+    const id = await callbacks.startBackgroundJob(args.command.trim(), this.resolve(args.cwd));
+    return JSON.stringify({ started: true, job_id: id });
   }
 }
 

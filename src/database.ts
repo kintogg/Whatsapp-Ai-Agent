@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import type { Conversation, StoredMessage } from './types.js';
+import type { BackgroundJob, BackgroundJobStatus, Conversation, StoredMessage } from './types.js';
 
 interface StateRow {
   active_conversation_id: number;
@@ -72,6 +72,23 @@ export class BotDatabase {
         allowed INTEGER NOT NULL CHECK(allowed IN (0, 1)),
         updated_at INTEGER NOT NULL DEFAULT (unixepoch())
       );
+      CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY,
+        owner_jid TEXT NOT NULL,
+        conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        command TEXT NOT NULL,
+        workspace TEXT NOT NULL,
+        systemd_unit TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL CHECK(status IN ('running', 'completed', 'failed', 'cancelled')),
+        started_at INTEGER NOT NULL DEFAULT (unixepoch()),
+        completed_at INTEGER,
+        exit_code INTEGER,
+        output_tail TEXT NOT NULL DEFAULT '',
+        notified_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS jobs_owner_idx ON jobs(owner_jid, started_at DESC);
+      CREATE INDEX IF NOT EXISTS jobs_pending_notification_idx ON jobs(completed_at)
+        WHERE status != 'running' AND notified_at IS NULL;
     `);
   }
 
@@ -234,6 +251,58 @@ export class BotDatabase {
   setAccessOverride(jid: string, allowed: boolean): void {
     this.db.prepare(`INSERT INTO access_overrides (jid, allowed, updated_at) VALUES (?, ?, unixepoch())
       ON CONFLICT(jid) DO UPDATE SET allowed = excluded.allowed, updated_at = excluded.updated_at`).run(jid, allowed ? 1 : 0);
+  }
+
+  createJob(job: Pick<BackgroundJob, 'id' | 'ownerJid' | 'conversationId' | 'command' | 'workspace' | 'systemdUnit'>): void {
+    this.db.prepare(`INSERT INTO jobs (id, owner_jid, conversation_id, command, workspace, systemd_unit, status)
+      VALUES (?, ?, ?, ?, ?, ?, 'running')`).run(
+      job.id, job.ownerJid, job.conversationId, job.command, job.workspace, job.systemdUnit,
+    );
+  }
+
+  job(id: string): BackgroundJob | undefined {
+    return this.db.prepare(`SELECT id, owner_jid AS ownerJid, conversation_id AS conversationId,
+      command, workspace, systemd_unit AS systemdUnit, status, started_at AS startedAt,
+      completed_at AS completedAt, exit_code AS exitCode, output_tail AS outputTail,
+      notified_at AS notifiedAt FROM jobs WHERE id = ?`).get(id) as BackgroundJob | undefined;
+  }
+
+  jobsByPrefix(prefix: string): BackgroundJob[] {
+    return this.db.prepare(`SELECT id, owner_jid AS ownerJid, conversation_id AS conversationId,
+      command, workspace, systemd_unit AS systemdUnit, status, started_at AS startedAt,
+      completed_at AS completedAt, exit_code AS exitCode, output_tail AS outputTail,
+      notified_at AS notifiedAt FROM jobs WHERE id LIKE ? ORDER BY started_at DESC LIMIT 20`)
+      .all(`${prefix}%`) as BackgroundJob[];
+  }
+
+  listJobs(ownerJid?: string, limit = 20): BackgroundJob[] {
+    const columns = `id, owner_jid AS ownerJid, conversation_id AS conversationId, command, workspace,
+      systemd_unit AS systemdUnit, status, started_at AS startedAt, completed_at AS completedAt,
+      exit_code AS exitCode, output_tail AS outputTail, notified_at AS notifiedAt`;
+    return (ownerJid
+      ? this.db.prepare(`SELECT ${columns} FROM jobs WHERE owner_jid = ? ORDER BY started_at DESC LIMIT ?`).all(ownerJid, limit)
+      : this.db.prepare(`SELECT ${columns} FROM jobs ORDER BY started_at DESC LIMIT ?`).all(limit)) as BackgroundJob[];
+  }
+
+  runningJobs(): BackgroundJob[] {
+    return this.listJobs(undefined, 1000).filter((job) => job.status === 'running');
+  }
+
+  finishJob(id: string, status: Exclude<BackgroundJobStatus, 'running'>, exitCode: number | null, outputTail: string): void {
+    this.db.prepare(`UPDATE jobs SET status = ?, completed_at = unixepoch(), exit_code = ?, output_tail = ?
+      WHERE id = ? AND status = 'running'`).run(status, exitCode, outputTail.slice(-8000), id);
+  }
+
+  pendingJobNotifications(limit = 100): BackgroundJob[] {
+    const columns = `id, owner_jid AS ownerJid, conversation_id AS conversationId, command, workspace,
+      systemd_unit AS systemdUnit, status, started_at AS startedAt, completed_at AS completedAt,
+      exit_code AS exitCode, output_tail AS outputTail, notified_at AS notifiedAt`;
+    return this.db.prepare(`SELECT ${columns} FROM jobs WHERE status != 'running' AND notified_at IS NULL
+      ORDER BY completed_at, started_at LIMIT ?`).all(limit) as BackgroundJob[];
+  }
+
+  markJobNotified(id: string): void {
+    this.db.prepare(`UPDATE jobs SET notified_at = unixepoch() WHERE id = ? AND notified_at IS NULL`).run(id);
   }
 
   imageForMessage(messageId: string): { path: string; mimeType: string } | undefined {

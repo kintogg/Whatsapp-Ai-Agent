@@ -199,7 +199,8 @@ async function handleMessage(socket: WASocket, db: BotDatabase, service: BotServ
     return;
   }
   if (text.startsWith('/')) {
-    await send(service.command(jid, text) ?? 'Unknown command. Send /help.');
+    const response = await service.command(jid, text);
+    await send(response ?? 'Unknown command. Send /help.');
     return;
   }
 

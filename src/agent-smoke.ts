@@ -41,6 +41,7 @@ const answer = await proxy.agentComplete(
   (name, args) => runtime.execute(name, args, {
     sendFile: async () => undefined,
     scheduleReminder: async () => 1,
+    startBackgroundJob: async () => 'smoke-job',
   }),
 );
 try {
