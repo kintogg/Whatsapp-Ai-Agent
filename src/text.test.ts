@@ -1,13 +1,48 @@
 import { describe, expect, it } from 'vitest';
-import { answerIdentifiesRequestedUrl, isUrlFactCheck, markdownToWhatsApp, referencesRecentImage, researchPdfRequest, safeConversationName, splitWhatsAppText } from './text.js';
+import { answerIdentifiesRequestedUrl, isUrlFactCheck, markdownToWhatsApp, referencesRecentImage, researchPdfRequest, safeConversationName, splitWhatsAppText, suggestCommand } from './text.js';
 
 describe('splitWhatsAppText', () => {
   it('keeps every chunk within the requested size and preserves text', () => {
     const chunks = splitWhatsAppText('one two three four five six', 10);
     expect(chunks.every((chunk) => chunk.length <= 10)).toBe(true);
-    expect(chunks.join(' ')).toBe('one two three four five six');
+    expect(chunks.join('')).toBe('one two three four five six');
+  });
+
+  it('closes and reopens fenced code blocks across chunks without losing code', () => {
+    const text = 'Before\n```ts\nconst alpha = 123456789;\nconst beta = 987654321;\nconst total = alpha + beta;\n```\nAfter';
+    const chunks = splitWhatsAppText(text, 70);
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.length <= 70)).toBe(true);
+    expect(chunks.every((chunk) => (chunk.match(/^```/gm) ?? []).length % 2 === 0)).toBe(true);
+    expect(reassembleFencedChunks(chunks)).toBe(text);
   });
 });
+
+describe('suggestCommand', () => {
+  const commands = ['/help', '/status', '/models', '/switch', '/chat', '/jobs', '/stop'];
+
+  it('suggests a unique nearby command while preserving its canonical spelling', () => {
+    expect(suggestCommand('/stats', commands)).toBe('/status');
+    expect(suggestCommand('/swich 2', commands)).toBe('/switch');
+  });
+
+  it('does not suggest exact, unrelated, ambiguous, or non-command input', () => {
+    expect(suggestCommand('/status', commands)).toBeNull();
+    expect(suggestCommand('/something-else', commands)).toBeNull();
+    expect(suggestCommand('/car', ['/cat', '/can'])).toBeNull();
+    expect(suggestCommand('status', commands)).toBeNull();
+  });
+});
+
+function reassembleFencedChunks(chunks: string[]): string {
+  return chunks.slice(1).reduce((joined, chunk) => {
+    if (joined.endsWith('```') && /^```[\w+.-]*\n/.test(chunk)) {
+      return joined.slice(0, -3) + chunk.replace(/^```[\w+.-]*\n/, '');
+    }
+    return joined + chunk;
+  }, chunks[0] ?? '');
+}
 
 describe('markdownToWhatsApp', () => {
   it('converts headings, bold, bullets, links, and strike syntax', () => {

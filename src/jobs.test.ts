@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BotDatabase } from './database.js';
-import { JobManager, type JobController, type JobUnitState } from './jobs.js';
+import { JobManager, SystemdJobController, type JobController, type JobUnitState } from './jobs.js';
 
 const temporaryDirectories: string[] = [];
 
@@ -11,6 +11,7 @@ class FakeController implements JobController {
   readonly states = new Map<string, JobUnitState>();
   readonly outputs = new Map<string, string>();
   readonly stopped: string[] = [];
+  deactivateOnStop = true;
 
   async start(unit: string, _command: string, _workspace: string, outputPath: string): Promise<void> {
     this.states.set(unit, { loadState: 'loaded', activeState: 'active', subState: 'running', result: 'success', exitCode: null });
@@ -23,6 +24,9 @@ class FakeController implements JobController {
 
   async stop(unit: string): Promise<void> {
     this.stopped.push(unit);
+    if (this.deactivateOnStop) {
+      this.states.set(unit, { loadState: 'loaded', activeState: 'inactive', subState: 'dead', result: 'success', exitCode: null });
+    }
   }
 }
 
@@ -41,6 +45,31 @@ function setup(): { directory: string; db: BotDatabase; controller: FakeControll
 }
 
 describe('persistent background jobs', () => {
+  it('starts systemd jobs with resource limits suited to the small VPS', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-systemd-job-'));
+    temporaryDirectories.push(directory);
+    const calls: Array<{ command: string; args: string[] }> = [];
+    const controller = new SystemdJobController(async (command, args) => {
+      calls.push({ command, args });
+      return { code: 0, stdout: '', stderr: '' };
+    });
+
+    await controller.start('test.service', 'echo ok', directory, path.join(directory, 'output.log'));
+
+    expect(calls[0]?.command).toBe('systemd-run');
+    expect(calls[0]?.args).toEqual(expect.arrayContaining([
+      '--property=MemoryHigh=300M',
+      '--property=MemoryMax=450M',
+      '--property=TasksMax=128',
+      '--property=CPUWeight=20',
+      '--property=IOWeight=20',
+      '--property=Nice=10',
+      '--property=OOMScoreAdjust=500',
+      '--property=OOMPolicy=stop',
+      '--slice=wa-ai-jobs.slice',
+    ]));
+  });
+
   it('starts, lists, and protects jobs by owner', async () => {
     const { db, controller, manager, conversationId, directory } = setup();
     const job = await manager.start('owner@s.whatsapp.net', conversationId, 'sleep 30', directory);
@@ -81,6 +110,56 @@ describe('persistent background jobs', () => {
     await manager.cancel(running.id.slice(0, 8), 'owner@s.whatsapp.net', false);
     expect(db.job(running.id)?.status).toBe('cancelled');
     expect(controller.stopped).toContain(running.systemdUnit);
+    db.close();
+  });
+
+  it('stops all running jobs when an owner loses access', async () => {
+    const { db, controller, manager, conversationId, directory } = setup();
+    const running = await manager.start('owner@s.whatsapp.net', conversationId, 'sleep 30', directory);
+    expect(await manager.cancelOwner('owner@s.whatsapp.net')).toEqual({ cancelled: 1, failedJobIds: [] });
+    expect(db.job(running.id)?.status).toBe('cancelled');
+    expect(controller.stopped).toContain(running.systemdUnit);
+    db.close();
+  });
+
+  it('reports a revoked owner job that systemd could not stop', async () => {
+    const { db, controller, manager, conversationId, directory } = setup();
+    const running = await manager.start('owner@s.whatsapp.net', conversationId, 'sleep 30', directory);
+    controller.deactivateOnStop = false;
+
+    expect(await manager.cancelOwner('owner@s.whatsapp.net')).toEqual({
+      cancelled: 0,
+      failedJobIds: [running.id],
+    });
+    expect(db.job(running.id)?.status).toBe('running');
+    db.close();
+  });
+
+  it('does not mark a job cancelled until systemd reports it inactive', async () => {
+    const { db, controller, manager, conversationId, directory } = setup();
+    const running = await manager.start('owner@s.whatsapp.net', conversationId, 'sleep 30', directory);
+    controller.deactivateOnStop = false;
+
+    await expect(manager.cancel(running.id.slice(0, 8), 'owner@s.whatsapp.net', false))
+      .rejects.toThrow('did not stop');
+    expect(db.job(running.id)?.status).toBe('running');
+    db.close();
+  });
+
+  it('bounds active logs while preserving their final 8KB', async () => {
+    const { db, controller, manager, conversationId, directory } = setup();
+    const running = await manager.start('owner@s.whatsapp.net', conversationId, 'noisy task', directory);
+    const expectedTail = `${'z'.repeat(7990)}FINAL-TAIL`;
+    const outputPath = path.join(directory, 'output', `${running.id}.log`);
+    fs.writeFileSync(outputPath, `${'x'.repeat(2 * 1024 * 1024)}${expectedTail}`);
+
+    await manager.reconcile();
+
+    const compacted = fs.readFileSync(outputPath, 'utf8');
+    expect(fs.statSync(outputPath).size).toBeLessThan(2 * 1024 * 1024);
+    expect(compacted).toContain('[older background-job output truncated]');
+    expect(compacted.endsWith(expectedTail)).toBe(true);
+    expect(db.job(running.id)?.status).toBe('running');
     db.close();
   });
 });

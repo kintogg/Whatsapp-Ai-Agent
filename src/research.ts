@@ -9,9 +9,9 @@ const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/13
 export class WebResearchService {
   constructor(private readonly maxSources = 6, private readonly fetchTimeoutMs = 15_000) {}
 
-  async research(query: string): Promise<ResearchSource[]> {
+  async research(query: string, signal?: AbortSignal): Promise<ResearchSource[]> {
     const response = await fetch(`${SEARCH_URL}?q=${encodeURIComponent(query)}`, {
-      headers: { 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(this.fetchTimeoutMs),
+      headers: { 'user-agent': USER_AGENT }, signal: combinedSignal(signal, this.fetchTimeoutMs),
     });
     if (!response.ok) throw new Error(`Search failed with HTTP ${response.status}`);
     const $ = load(await readLimitedText(response, 500_000));
@@ -29,7 +29,7 @@ export class WebResearchService {
     for (const result of results) {
       if (sources.length >= this.maxSources) break;
       try {
-        const source = await this.fetchSource(result);
+        const source = await this.fetchSource(result, signal);
         if (source) sources.push(source);
       } catch { /* One inaccessible result must not fail the research job. */ }
     }
@@ -37,13 +37,13 @@ export class WebResearchService {
     return sources;
   }
 
-  private async fetchSource(result: { title: string; url: string }): Promise<ResearchSource | null> {
+  public async fetchSource(result: { title: string; url: string }, signal?: AbortSignal): Promise<ResearchSource | null> {
     let current = new URL(result.url);
     for (let redirects = 0; redirects <= 3; redirects += 1) {
       await assertPublicUrl(current);
       const response = await fetch(current, {
         headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml,text/plain' },
-        redirect: 'manual', signal: AbortSignal.timeout(this.fetchTimeoutMs),
+        redirect: 'manual', signal: combinedSignal(signal, this.fetchTimeoutMs),
       });
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');
@@ -63,6 +63,11 @@ export class WebResearchService {
     }
     return null;
   }
+}
+
+function combinedSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 async function assertPublicUrl(url: URL): Promise<void> {

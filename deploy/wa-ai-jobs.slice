@@ -1,0 +1,9 @@
+[Unit]
+Description=Resource boundary for WhatsApp agent background jobs
+
+[Slice]
+MemoryHigh=350M
+MemoryMax=500M
+TasksMax=192
+CPUWeight=10
+IOWeight=20

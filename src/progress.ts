@@ -1,8 +1,10 @@
 export interface TaskProgress {
+  bind(taskId: string): Promise<void>;
   update(stage: string, detail?: string): Promise<void>;
   complete(): Promise<void>;
   fail(): Promise<void>;
   cancel(): Promise<void>;
+  interrupt(): Promise<void>;
 }
 
 export function progressText(stage: string, startedAt: number, now = Date.now(), detail?: string): string {
@@ -21,8 +23,17 @@ export function completionText(success: boolean, startedAt: number, now = Date.n
   return `${success ? '✅ Completed' : '❌ Failed'} · ${formatElapsed(now - startedAt)}`;
 }
 
+export function stoppedText(startedAt: number, now = Date.now()): string {
+  return `⛔ Stopped · ${formatElapsed(now - startedAt)}`;
+}
+
+export function interruptedText(startedAt: number, now = Date.now()): string {
+  return `⚠️ Interrupted by a restart · ${formatElapsed(now - startedAt)}\nSend the request again to continue.`;
+}
+
 export function toolProgressLabel(name: string, rawArguments: string): string {
   if (name === 'search_web') return 'Researching the web';
+  if (name === 'fetch_url') return 'Reading URL';
   if (name === 'get_youtube_transcript') return 'Reading the video transcript';
   if (name === 'create_pdf') return 'Creating the PDF';
   if (name === 'send_file') return 'Sending the file';

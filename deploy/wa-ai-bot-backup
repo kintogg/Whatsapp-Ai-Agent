@@ -3,7 +3,33 @@ set -euo pipefail
 umask 077
 backup_dir=/var/backups/wa-ai-bot
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-mkdir -p "$backup_dir"
-sqlite3 /var/lib/wa-ai-bot/bot.sqlite3 ".backup '$backup_dir/bot-$stamp.sqlite3'"
+install -d -m 700 "$backup_dir"
+bot_snapshot="$backup_dir/bot-$stamp.sqlite3"
+sqlite3 /var/lib/wa-ai-bot/bot.sqlite3 ".backup '$bot_snapshot'"
+[[ "$(sqlite3 "$bot_snapshot" 'PRAGMA integrity_check;')" == ok ]]
 tar -C /var/lib/wa-ai-bot -czf "$backup_dir/auth-$stamp.tar.gz" auth
+tar -tzf "$backup_dir/auth-$stamp.tar.gz" >/dev/null
+backup_files=("$bot_snapshot" "$backup_dir/auth-$stamp.tar.gz")
+antigravity_root=/var/lib/antigravity
+antigravity_db="$antigravity_root/.antigravity-agent/cloud_accounts.db"
+antigravity_key="$antigravity_root/.config/Antigravity Manager/.mk"
+if [[ -d "$antigravity_root/.antigravity-agent" ]]; then
+  [[ -f "$antigravity_db" ]] || { echo 'Antigravity account database is missing' >&2; exit 1; }
+  [[ -f "$antigravity_key" ]] || { echo 'Antigravity master key is missing' >&2; exit 1; }
+  stage=$(mktemp -d "$backup_dir/.antigravity-$stamp.XXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  install -d -m 700 "$stage/.antigravity-agent" "$stage/.config/Antigravity Manager"
+  tar -C "$antigravity_root" --exclude='./.antigravity-agent/cloud_accounts.db' \
+    --exclude='./.antigravity-agent/cloud_accounts.db-wal' --exclude='./.antigravity-agent/cloud_accounts.db-shm' \
+    -cf - .antigravity-agent | tar -C "$stage" -xf -
+  sqlite3 "$antigravity_db" ".backup '$stage/.antigravity-agent/cloud_accounts.db'"
+  [[ "$(sqlite3 "$stage/.antigravity-agent/cloud_accounts.db" 'PRAGMA integrity_check;')" == ok ]]
+  install -m 600 "$antigravity_key" "$stage/.config/Antigravity Manager/.mk"
+  tar -C "$stage" -czf "$backup_dir/antigravity-$stamp.tar.gz" .antigravity-agent '.config/Antigravity Manager/.mk'
+  tar -tzf "$backup_dir/antigravity-$stamp.tar.gz" >/dev/null
+  backup_files+=("$backup_dir/antigravity-$stamp.tar.gz")
+  rm -rf -- "$stage"
+  trap - EXIT
+fi
+sha256sum "${backup_files[@]}" > "$backup_dir/checksums-$stamp.sha256"
 find "$backup_dir" -type f -mtime +7 -delete

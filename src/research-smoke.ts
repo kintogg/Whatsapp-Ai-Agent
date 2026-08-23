@@ -11,7 +11,7 @@ const model = proxy.defaultModel();
 if (!model) throw new Error('No proxy model available');
 const liveAnswer = await proxy.complete(
   model,
-  { id: 0, jid: 'smoke', name: 'smoke', model, summary: '', summaryThroughId: 0 },
+  { id: 0, jid: 'smoke', name: 'smoke', model, summary: '', summaryThroughId: 0, fallbackEnabled: true },
   [{ id: 1, role: 'user', content: 'What is the current price of Bitcoin? Search the web and cite the source.', imagePath: null }],
 );
 const sources = await new WebResearchService(2).research('Ethereum layer 2 rollups official documentation');

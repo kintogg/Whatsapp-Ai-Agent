@@ -15,7 +15,7 @@ const runtime = new AgentRuntime(new WebResearchService(2), workspace);
 let greetingToolCalls = 0;
 await proxy.agentComplete(
   model,
-  { id: 0, jid: 'smoke', name: 'smoke', model, summary: '', summaryThroughId: 0 },
+  { id: 0, jid: 'smoke', name: 'smoke', model, summary: '', summaryThroughId: 0, fallbackEnabled: true },
   [
     { id: 1, role: 'user', content: 'Create and send hello.txt.', imagePath: null },
     { id: 2, role: 'user', content: 'What OS is this?', imagePath: null },
@@ -29,7 +29,7 @@ await proxy.agentComplete(
 if (greetingToolCalls !== 0) throw new Error('Agent resumed a stale task for a greeting');
 const answer = await proxy.agentComplete(
   model,
-  { id: 0, jid: 'smoke', name: 'smoke', model, summary: '', summaryThroughId: 0 },
+  { id: 0, jid: 'smoke', name: 'smoke', model, summary: '', summaryThroughId: 0, fallbackEnabled: true },
   [
     { id: 1, role: 'user', content: 'Research Ethereum layer 2 rollups.', imagePath: null },
     { id: 2, role: 'assistant', content: '# Ethereum Layer 2 Rollups\nAn older completed report.', imagePath: null },

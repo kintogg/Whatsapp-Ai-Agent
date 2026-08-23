@@ -13,9 +13,10 @@ ExecStart=/usr/bin/node /opt/wa-ai-bot/dist/index.js
 Restart=always
 RestartSec=5
 TimeoutStopSec=20
-MemoryHigh=450M
-MemoryMax=650M
+MemoryHigh=300M
+MemoryMax=450M
 TasksMax=256
+OOMScoreAdjust=-500
 
 [Install]
 WantedBy=multi-user.target
