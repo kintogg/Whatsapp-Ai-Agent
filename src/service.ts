@@ -9,7 +9,7 @@ import type { BotDatabase } from './database.js';
 import type { JobManager } from './jobs.js';
 import { renderResearchPdf } from './pdf.js';
 import type { ProxyClient } from './proxy-client.js';
-import { toolProgressLabel, type TaskProgress } from './progress.js';
+import { toolProgressDetail, toolProgressLabel, type TaskProgress } from './progress.js';
 import type { WorkQueue } from './queue.js';
 import type { WebResearchService } from './research.js';
 import { answerIdentifiesRequestedUrl, isUrlFactCheck, safeConversationName, suggestCommand } from './text.js';
@@ -353,7 +353,7 @@ export class BotService {
           const executeTool = async (name: string, argumentsJson: string): Promise<string> => {
             toolCalls += 1;
             if (name === 'search_web' || name === 'fetch_url') usedGrounding = true;
-            await update(toolProgressLabel(name, argumentsJson));
+            await update(toolProgressLabel(name, argumentsJson), toolProgressDetail(name, argumentsJson));
             const result = await runtime.execute(name, argumentsJson, {
               sendFile,
               scheduleReminder: async (delaySeconds, message) => this.db.scheduleReminder(jid, captured.id, message, delaySeconds),

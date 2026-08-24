@@ -7,9 +7,21 @@ export interface TaskProgress {
   interrupt(): Promise<void>;
 }
 
-export function progressText(stage: string, startedAt: number, now = Date.now(), detail?: string): string {
+export function progressText(
+  stage: string,
+  startedAt: number,
+  now = Date.now(),
+  detail?: string,
+  recent: string[] = [],
+): string {
+  const elapsed = formatElapsed(now - startedAt);
+  if (stage === 'Queued' || stage === 'Starting') return `⏳ ${stage}… · ${elapsed}`;
+  const current = stage === 'Thinking' ? 'Working out the next step' : stage;
   const preview = detail ? `\n${compactDetail(detail)}` : '';
-  return `⏳ ${stage}… · ${formatElapsed(now - startedAt)}${preview}`;
+  const history = recent.length > 0
+    ? `\n\nRecent:\n${recent.slice(-3).map((item) => `• ${compactDetail(item)}`).join('\n')}`
+    : '';
+  return `🧠 Thinking… · ${elapsed}\n↳ ${current}…${preview}${history}`;
 }
 
 function compactDetail(value: string): string {
@@ -53,13 +65,45 @@ export function toolProgressLabel(name: string, rawArguments: string): string {
   return 'Using tools';
 }
 
-function commandArgument(rawArguments: string): string {
-  try {
-    const parsed = JSON.parse(rawArguments) as { command?: unknown };
-    return typeof parsed.command === 'string' ? parsed.command : '';
-  } catch {
-    return '';
+export function toolProgressDetail(name: string, rawArguments: string): string | undefined {
+  const args = parseArguments(rawArguments);
+  if (name === 'search_web') return labeledValue('Query', args.query);
+  if (name === 'fetch_url' || name === 'get_youtube_transcript') return labeledValue('URL', args.url);
+  if (name === 'read_file' || name === 'write_file' || name === 'send_file' || name === 'send_media' ||
+    name === 'create_pdf') return labeledValue('File', args.path ?? args.filename);
+  if (name === 'shell_command' || name === 'run_command') {
+    const command = typeof args.command === 'string' ? safeCommandPreview(args.command) : '';
+    return command ? `Command: ${command}` : undefined;
   }
+  return undefined;
+}
+
+function commandArgument(rawArguments: string): string {
+  const parsed = parseArguments(rawArguments);
+  return typeof parsed.command === 'string' ? parsed.command : '';
+}
+
+function parseArguments(rawArguments: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(rawArguments) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+function labeledValue(label: string, value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  return `${label}: ${value.replace(/\s+/g, ' ').trim().slice(0, 260)}`;
+}
+
+function safeCommandPreview(command: string): string {
+  return command.replace(/\s+/g, ' ').trim()
+    .replace(/\b([A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD))=([^\s]+)/gi, '$1=[hidden]')
+    .replace(/(--?(?:api[-_]?key|token|password|secret|authorization))(?:=|\s+)\S+/gi, '$1 [hidden]')
+    .replace(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1[hidden]@')
+    .replace(/\b[A-Za-z0-9+/_=-]{48,}\b/g, '[hidden]')
+    .slice(0, 260);
 }
 
 function formatElapsed(milliseconds: number): string {

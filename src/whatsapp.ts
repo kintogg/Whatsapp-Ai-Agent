@@ -91,6 +91,7 @@ export function liveProgress(getSocket: () => WASocket | undefined, jid: string,
   const startedAt = Date.now();
   let stage = 'Queued';
   let detail: string | undefined;
+  const recent: string[] = [];
   let key: WAMessageKey | undefined;
   let taskId: string | undefined;
   let lastNewMessageAt = 0;
@@ -121,7 +122,7 @@ export function liveProgress(getSocket: () => WASocket | undefined, jid: string,
     let socket = getSocket();
     if (!socket) return;
     if (key && Date.now() - lastNewMessageAt >= PROGRESS_ROLLOVER_MS) {
-      const continuation = `${progressText(stage, startedAt, Date.now(), detail)}\n↪ Continued in a newer status update${taskId ? ` · task ${taskId.slice(0, 8)}` : ''}.`;
+      const continuation = `${progressText(stage, startedAt, Date.now(), detail, recent)}\n↪ Continued in a newer status update${taskId ? ` · task ${taskId.slice(0, 8)}` : ''}.`;
       if (!editsSuppressed) {
         await withTimeout(socket.sendMessage(jid, { text: continuation, edit: key }), PROGRESS_SEND_TIMEOUT_MS).catch(() => undefined);
       }
@@ -177,10 +178,11 @@ export function liveProgress(getSocket: () => WASocket | undefined, jid: string,
     return Promise.resolve();
   };
 
-  const initialTimer = setTimeout(() => void publish(progressText(stage, startedAt, Date.now(), detail)), 1_200);
+  const render = (): string => progressText(stage, startedAt, Date.now(), detail, recent);
+  const initialTimer = setTimeout(() => void publish(render()), 1_200);
   initialTimer.unref();
   const ticker = setInterval(() => {
-    if (!stopped) void publish(progressText(stage, startedAt, Date.now(), detail));
+    if (!stopped) void publish(render());
   }, 10_000);
   ticker.unref();
 
@@ -204,9 +206,14 @@ export function liveProgress(getSocket: () => WASocket | undefined, jid: string,
       persistKey();
     },
     async update(nextStage: string, nextDetail?: string): Promise<void> {
+      if ((stage !== nextStage || detail !== nextDetail) && stage !== 'Queued' && stage !== 'Starting' && stage !== 'Thinking') {
+        const previous = detail ? `${stage} — ${detail}` : stage;
+        if (recent.at(-1) !== previous) recent.push(previous);
+        if (recent.length > 3) recent.shift();
+      }
       stage = nextStage;
       detail = nextDetail;
-      if (!stopped) void publish(progressText(stage, startedAt, Date.now(), detail));
+      if (!stopped) void publish(render());
     },
     complete: () => finish('completed'),
     fail: () => finish('failed'),
