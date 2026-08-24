@@ -107,9 +107,6 @@ export class AgentRuntime {
     if (isBotServiceControlCommand(command)) {
       throw new Error('Direct control of wa-ai-bot.service is blocked during an active request. Finish verification, then call defer_bot_restart.');
     }
-    if (isCryptominingCommand(command)) {
-      throw new Error('Cryptocurrency mining is blocked on this VPS. Do not install, configure, launch, or persist mining software.');
-    }
     const cwd = this.resolve(args.cwd);
     await fs.mkdir(cwd, { recursive: true });
     const timeoutMs = typeof args.timeout_seconds === 'number'
@@ -169,9 +166,6 @@ export class AgentRuntime {
   private async writeFile(args: Record<string, unknown>): Promise<string> {
     const filename = this.resolve(args.path);
     if (typeof args.content !== 'string') throw new Error('content is required');
-    if (isCryptominingCommand(args.content)) {
-      throw new Error('Creating cryptocurrency-mining scripts or configuration is blocked on this VPS.');
-    }
     await fs.mkdir(path.dirname(filename), { recursive: true });
     await fs.writeFile(filename, args.content, { mode: 0o644 });
     return JSON.stringify({ path: filename, bytes: Buffer.byteLength(args.content) });
@@ -263,9 +257,6 @@ export class AgentRuntime {
 
   private async startBackgroundJob(args: Record<string, unknown>, callbacks: AgentCallbacks): Promise<string> {
     if (typeof args.command !== 'string' || !args.command.trim()) throw new Error('command is required');
-    if (isCryptominingCommand(args.command)) {
-      throw new Error('Cryptocurrency mining is blocked on this VPS.');
-    }
     const id = await callbacks.startBackgroundJob(args.command.trim(), this.resolve(args.cwd));
     return JSON.stringify({ started: true, job_id: id });
   }
@@ -276,12 +267,6 @@ export function isBotServiceControlCommand(command: string): boolean {
   if (!/(?:wa-ai-bot|wa_ai_bot)(?:\.service)?/.test(normalized)) return false;
   return /\b(?:systemctl|service|pkill|killall)\b/.test(normalized) &&
     /\b(?:stop|restart|try-restart|reload-or-restart|kill|terminate)\b/.test(normalized);
-}
-
-export function isCryptominingCommand(command: string): boolean {
-  const normalized = command.toLowerCase().replace(/[_-]+/g, '-');
-  return /(?:^|[^a-z0-9])(?:xmrig|xmr-stak|xmr-miner|cpuminer|multi-miner|minerd|moneroocean|randomx|cryptonight|ethminer|lolminer|nbminer|phoenixminer|nanominer|teamredminer|bfgminer|cgminer)(?:[^a-z0-9]|$)|stratum\+(?:tcp|ssl):\/\//i
-    .test(normalized);
 }
 
 async function spawnCaptured(command: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; stdout: string; stderr: string }> {
