@@ -24,7 +24,8 @@ import type { BotService } from './service.js';
 import { markdownToWhatsApp, referencesRecentImage, researchPdfRequest, splitWhatsAppText } from './text.js';
 
 const logger = pino({ level: 'silent' });
-const PROGRESS_ROLLOVER_MS = 8 * 60_000;
+const PROGRESS_ROLLOVER_MS = 60 * 60_000;
+const PROGRESS_MAX_NEW_MESSAGES = 24;
 const SEND_TIMEOUT_MS = 20_000;
 const PROGRESS_SEND_TIMEOUT_MS = 5_000;
 const PROGRESS_FINALIZE_TIMEOUT_MS = 6_000;
@@ -93,6 +94,9 @@ export function liveProgress(getSocket: () => WASocket | undefined, jid: string,
   let key: WAMessageKey | undefined;
   let taskId: string | undefined;
   let lastNewMessageAt = 0;
+  let nextNewMessageAt = 0;
+  let newMessageAttempts = 0;
+  let editsSuppressed = false;
   let stopped = false;
   let sending = false;
   let pending: string | undefined;
@@ -118,34 +122,35 @@ export function liveProgress(getSocket: () => WASocket | undefined, jid: string,
     if (!socket) return;
     if (key && Date.now() - lastNewMessageAt >= PROGRESS_ROLLOVER_MS) {
       const continuation = `${progressText(stage, startedAt, Date.now(), detail)}\n↪ Continued in a newer status update${taskId ? ` · task ${taskId.slice(0, 8)}` : ''}.`;
-      await withTimeout(socket.sendMessage(jid, { text: continuation, edit: key }), PROGRESS_SEND_TIMEOUT_MS).catch(() => undefined);
+      if (!editsSuppressed) {
+        await withTimeout(socket.sendMessage(jid, { text: continuation, edit: key }), PROGRESS_SEND_TIMEOUT_MS).catch(() => undefined);
+      }
       key = undefined;
+      editsSuppressed = false;
+      persistKey();
     }
     if (!key) {
+      if (Date.now() < nextNewMessageAt || newMessageAttempts >= PROGRESS_MAX_NEW_MESSAGES) return;
+      newMessageAttempts += 1;
+      nextNewMessageAt = Date.now() + PROGRESS_ROLLOVER_MS;
       try {
         const sent = await withTimeout(socket.sendMessage(jid, { text }, { quoted }), PROGRESS_SEND_TIMEOUT_MS);
         key = sent?.key;
         lastNewMessageAt = Date.now();
+        editsSuppressed = false;
         persistKey();
       } catch {
         key = undefined;
       }
       return;
     }
+    if (editsSuppressed) return;
     try {
       await withTimeout(socket.sendMessage(jid, { text, edit: key }), PROGRESS_SEND_TIMEOUT_MS);
     } catch {
-      key = undefined;
-      socket = getSocket();
-      if (!socket) return;
-      try {
-        const sent = await withTimeout(socket.sendMessage(jid, { text }, { quoted }), PROGRESS_SEND_TIMEOUT_MS);
-        key = sent?.key;
-        lastNewMessageAt = Date.now();
-        persistKey();
-      } catch {
-        key = undefined;
-      }
+      // A timed-out send may still have succeeded remotely. Never retry it as a
+      // new message on every ticker pulse; wait for the hourly rollover instead.
+      editsSuppressed = true;
     }
   };
 
@@ -455,8 +460,9 @@ async function handleMessage(
       return;
     }
 
-    if (text.startsWith('/')) {
-      const response = await service.command(jid, text);
+    const controlCommand = naturalControlCommand(text);
+    if (controlCommand || text.startsWith('/')) {
+      const response = await service.command(jid, controlCommand ?? text);
       await send(response ?? 'Unknown command. Send /help.');
       return;
     }
@@ -533,6 +539,11 @@ async function handleMessage(
       await send('I could not process that message. Please try again.').catch(() => undefined);
     }
   }
+}
+
+export function naturalControlCommand(text: string): '/stop' | null {
+  const normalized = text.trim().toLowerCase().replace(/[.!]+$/g, '').trim();
+  return normalized === 'stop' || normalized === 'cancel' ? '/stop' : null;
 }
 
 async function extractMessageDocument(

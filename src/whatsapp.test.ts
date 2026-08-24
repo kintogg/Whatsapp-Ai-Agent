@@ -29,4 +29,38 @@ describe('WhatsApp progress delivery', () => {
       vi.useRealTimers();
     }
   });
+
+  it('never replaces a status bubble on every tick when edits fail', async () => {
+    vi.useFakeTimers();
+    try {
+      const { liveProgress } = await import('./whatsapp.js');
+      const sendMessage = vi.fn((_jid: string, content: { edit?: unknown }) => content.edit
+        ? Promise.reject(new Error('edit rejected'))
+        : Promise.resolve({ key: { id: 'status-1', remoteJid: '15551234567@s.whatsapp.net', fromMe: true } }));
+      const socket = { sendMessage } as unknown as WASocket;
+      const db = { bindForegroundTaskProgress: vi.fn() } as unknown as BotDatabase;
+      const quoted = { key: { id: 'incoming', remoteJid: '15551234567@s.whatsapp.net' } } as WAMessage;
+      const progress = liveProgress(() => socket, '15551234567@s.whatsapp.net', quoted, db);
+      await progress.bind('12345678-task');
+      await progress.update('Thinking');
+      await vi.advanceTimersByTimeAsync(1);
+      await progress.update('Researching the web');
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+
+      const newMessages = sendMessage.mock.calls.filter((call) => !(call[1] as { edit?: unknown }).edit);
+      expect(newMessages).toHaveLength(1);
+      expect(sendMessage.mock.calls.length).toBeLessThanOrEqual(2);
+      await progress.cancel();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('treats plain Stop and Cancel as task controls', async () => {
+    const { naturalControlCommand } = await import('./whatsapp.js');
+    expect(naturalControlCommand('Stop')).toBe('/stop');
+    expect(naturalControlCommand('cancel!')).toBe('/stop');
+    expect(naturalControlCommand('stop nginx')).toBeNull();
+    expect(naturalControlCommand('continue')).toBeNull();
+  });
 });
