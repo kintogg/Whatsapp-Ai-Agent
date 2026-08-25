@@ -73,8 +73,8 @@ describe('WhatsApp progress delivery', () => {
       participant: '15550001111:4@s.whatsapp.net', quotedMessage: { conversation: 'Earlier bot reply' },
     } } } } as WAMessage;
     const unrelated = { message: { conversation: 'hello everyone' } } as WAMessage;
-    expect(groupMessageTargetsBot(mention, '15550001111:9@s.whatsapp.net')).toBe(true);
-    expect(groupMessageTargetsBot(reply, '15550001111@s.whatsapp.net')).toBe(true);
-    expect(groupMessageTargetsBot(unrelated, '15550001111@s.whatsapp.net')).toBe(false);
+    expect(groupMessageTargetsBot(mention, ['123456789012345@lid', '15550001111:9@s.whatsapp.net'])).toBe(true);
+    expect(groupMessageTargetsBot(reply, ['123456789012345@lid', '15550001111@s.whatsapp.net'])).toBe(true);
+    expect(groupMessageTargetsBot(unrelated, ['15550001111@s.whatsapp.net'])).toBe(false);
   });
 });

@@ -451,7 +451,9 @@ async function handleMessage(
     ? isAllowed(replyJid) ? replyJid : null
     : replyJid && isAllowed(replyJid) ? replyJid : alternateJid && isAllowed(alternateJid) ? alternateJid : null;
   if (!jid) return;
-  if (isGroup && !text.startsWith('/') && !groupMessageTargetsBot(message, socket.user?.id)) return;
+  if (isGroup && !text.startsWith('/') && !groupMessageTargetsBot(message, [
+    socket.user?.id, socket.user?.lid, socket.user?.phoneNumber,
+  ])) return;
   if (!message.key.id || !db.claimWhatsAppMessage(message.key.id)) return;
 
   db.ensureUser(jid);
@@ -566,11 +568,12 @@ async function handleMessage(
   }
 }
 
-export function groupMessageTargetsBot(message: WAMessage, botJid?: string): boolean {
-  if (!botJid) return false;
+export function groupMessageTargetsBot(message: WAMessage, botJids: Array<string | undefined>): boolean {
+  const identities = botJids.filter((jid): jid is string => Boolean(jid));
+  if (identities.length === 0) return false;
   const context = messageContextInfo(message);
-  if (context?.mentionedJid?.some((jid) => sameWhatsAppUser(jid, botJid))) return true;
-  return Boolean(context?.participant && sameWhatsAppUser(context.participant, botJid));
+  if (context?.mentionedJid?.some((mentioned) => identities.some((bot) => sameWhatsAppUser(mentioned, bot)))) return true;
+  return Boolean(context?.participant && identities.some((bot) => sameWhatsAppUser(context.participant, bot)));
 }
 
 function preferredParticipantJid(participantAlt?: string | null, participant?: string | null): string {
