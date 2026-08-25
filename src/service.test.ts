@@ -164,6 +164,11 @@ describe('BotService task coordination', () => {
     expect(response).toContain('may still be running');
     expect(response).toContain('/cancel deadbeef');
     expect(db.accessOverride('15557654321@s.whatsapp.net')).toBe(false);
+    const group = '120363123456789012@g.us';
+    expect(await service.command(adminJid, `/addgroup ${group}`)).toContain('Group access granted');
+    expect(db.accessOverride(group)).toBe(true);
+    expect(await service.command(group, '/removegroup ' + group, '15557654321@s.whatsapp.net'))
+      .toBe('Only the main admin can manage group access.');
     db.close();
   });
 });

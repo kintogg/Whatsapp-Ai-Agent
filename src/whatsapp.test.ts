@@ -63,4 +63,18 @@ describe('WhatsApp progress delivery', () => {
     expect(naturalControlCommand('stop nginx')).toBeNull();
     expect(naturalControlCommand('continue')).toBeNull();
   });
+
+  it('detects a group mention or reply directed at the bot', async () => {
+    const { groupMessageTargetsBot } = await import('./whatsapp.js');
+    const mention = { message: { extendedTextMessage: { text: '@bot hello', contextInfo: {
+      mentionedJid: ['15550001111@s.whatsapp.net'],
+    } } } } as WAMessage;
+    const reply = { message: { extendedTextMessage: { text: 'continue', contextInfo: {
+      participant: '15550001111:4@s.whatsapp.net', quotedMessage: { conversation: 'Earlier bot reply' },
+    } } } } as WAMessage;
+    const unrelated = { message: { conversation: 'hello everyone' } } as WAMessage;
+    expect(groupMessageTargetsBot(mention, '15550001111:9@s.whatsapp.net')).toBe(true);
+    expect(groupMessageTargetsBot(reply, '15550001111@s.whatsapp.net')).toBe(true);
+    expect(groupMessageTargetsBot(unrelated, '15550001111@s.whatsapp.net')).toBe(false);
+  });
 });

@@ -143,6 +143,9 @@ Connect your VNC client to `127.0.0.1:5900`, configure accounts and the proxy, t
 /reset [confirm]
 /add <country-code-and-number>   (main admin only)
 /remove <country-code-and-number>   (main admin only)
+/groupid   (run inside a group as the main admin)
+/addgroup <group-jid>   (main admin only)
+/removegroup <group-jid>   (main admin only)
 /users   (main admin only)
 ```
 

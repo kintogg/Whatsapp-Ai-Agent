@@ -41,6 +41,7 @@ const COMMANDS = [
   '/help', '/status', '/usage', '/stats', '/models', '/switch', '/chat', '/tasks', '/task', '/stop', '/steer',
   '/jobs', '/job', '/cancel', '/researchpdf', '/remember', '/memory', '/forget', '/reminders',
   '/reminder', '/schedule', '/schedules', '/fallback', '/reset', '/add', '/remove', '/users',
+  '/addgroup', '/removegroup', '/groupid',
 ] as const;
 
 export class BotService {
@@ -59,11 +60,11 @@ export class BotService {
     private readonly maxChars: number,
   ) {}
 
-  async command(jid: string, text: string): Promise<string | null> {
+  async command(jid: string, text: string, actorJid = jid): Promise<string | null> {
     const conversation = this.db.ensureUser(jid);
     const [rawCommand = '', ...args] = text.trim().split(/\s+/);
     const command = rawCommand.toLowerCase();
-    const isAdmin = jid === config.adminJid;
+    const isAdmin = actorJid === config.adminJid;
 
     if (command === '/help') return this.helpText(isAdmin);
 
@@ -277,11 +278,35 @@ export class BotService {
         `Access removed from +${digits}. Foreground work, background jobs, reminders, and schedules were stopped.`;
     }
 
+    if (command === '/addgroup' || command === '/removegroup') {
+      if (!isAdmin) return 'Only the main admin can manage group access.';
+      const target = normalizeGroupJid(args.join('').trim());
+      if (!target) return `Usage: ${command} <group-jid>\nRun /groupid inside the group to obtain it.`;
+      this.db.setAccessOverride(target, command === '/addgroup');
+      if (command === '/removegroup') {
+        this.aborts.stop(target);
+        await this.queue.cancelAll(target);
+        await this.jobs.cancelOwner(target);
+        this.db.pauseScheduledTasksForUser(target);
+        this.db.cancelRemindersForUser(target);
+        const stagedFiles = this.db.discardOutboxForUser(target);
+        await Promise.all(stagedFiles.map((filePath) => fs.rm(filePath, { force: true }).catch(() => undefined)));
+      }
+      return command === '/addgroup'
+        ? `Group access granted to ${target}. Mention me or reply to one of my messages inside that group.`
+        : `Group access removed from ${target}. Its active and queued work was stopped.`;
+    }
+
+    if (command === '/groupid') {
+      if (!isAdmin) return 'Only the main admin can inspect group IDs.';
+      return jid.endsWith('@g.us') ? `Group JID: ${jid}` : 'Run /groupid inside the WhatsApp group.';
+    }
+
     if (command === '/users') {
       if (!isAdmin) return 'Only the main admin can manage access.';
       const overrides = this.db.listAccessOverrides();
-      const configured = [...config.allowedJids].map((entry) => `${entry === config.adminJid ? 'admin' : 'allowed'} · +${entry.replace(/\D/g, '')}`);
-      const dynamic = overrides.map((entry) => `${entry.allowed ? 'allowed' : 'blocked'} · +${entry.jid.replace(/\D/g, '')}`);
+      const configured = [...config.allowedJids].map((entry) => formatAccessEntry(entry, entry === config.adminJid ? 'admin' : 'allowed'));
+      const dynamic = overrides.map((entry) => formatAccessEntry(entry.jid, entry.allowed ? 'allowed' : 'blocked'));
       return [...configured, ...dynamic].join('\n') || 'No users configured.';
     }
 
@@ -519,7 +544,8 @@ export class BotService {
   }
 
   private helpText(isAdmin: boolean): string {
-    const admin = isAdmin ? '\n\nAdmin\n/add <number> · /remove <number> · /users' : '';
+    const admin = isAdmin ? '\n\nAdmin\n/add <number> · /remove <number>\n' +
+      '/groupid · /addgroup <group-jid> · /removegroup <group-jid>\n/users' : '';
     return `Send any normal message to run the full VPS agent. Long tasks can keep using tools until they finish.\n\n` +
       `Chats & models\n/chat list · /chat new <name> · /chat use <name>\n/models · /switch <number|model-id|auto>\n/fallback on|off\n\n` +
       `Work\n/status · /tasks · /task <id> · /stop [id]\n/steer <update for running task>\n/jobs · /job <id> · /cancel <id>\n/researchpdf <topic>\n\n` +
@@ -755,6 +781,15 @@ function formatDuration(seconds: number): string {
 
 function shortId(id: string): string {
   return id.slice(0, 8);
+}
+
+function normalizeGroupJid(value: string): string | null {
+  const normalized = value.toLowerCase();
+  return /^\d+(?:-\d+)?@g\.us$/.test(normalized) ? normalized : null;
+}
+
+function formatAccessEntry(jid: string, state: string): string {
+  return jid.endsWith('@g.us') ? `${state} group · ${jid}` : `${state} · +${jid.replace(/\D/g, '')}`;
 }
 
 function errorMessage(error: unknown, fallback: string): string {

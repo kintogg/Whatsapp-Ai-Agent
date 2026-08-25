@@ -431,12 +431,30 @@ async function handleMessage(
 ): Promise<void> {
   const replyJid = message.key.remoteJid;
   const alternateJid = message.key.remoteJidAlt;
-  const jid = replyJid && isAllowed(replyJid) ? replyJid : alternateJid && isAllowed(alternateJid) ? alternateJid : null;
-  if (!replyJid || !jid || message.key.fromMe || replyJid.endsWith('@g.us') || replyJid === 'status@broadcast') return;
+  if (!replyJid || message.key.fromMe || replyJid === 'status@broadcast') return;
+  const text = messageText(message);
+  const isGroup = replyJid.endsWith('@g.us');
+  const actorJid = isGroup
+    ? preferredParticipantJid(message.key.participantAlt, message.key.participant)
+    : replyJid && isAllowed(replyJid) ? replyJid : alternateJid ?? replyJid;
+  const isAdminActor = sameWhatsAppUser(actorJid, config.adminJid);
+
+  // /groupid must work before the group can be allowlisted. It is the only
+  // command accepted from an unknown group, and only from the main admin.
+  if (isGroup && isAdminActor && /^\/groupid\s*$/i.test(text)) {
+    if (!message.key.id || !db.claimWhatsAppMessage(message.key.id)) return;
+    await withTimeout(socket.sendMessage(replyJid, { text: `Group JID: ${replyJid}` }, { quoted: message }), SEND_TIMEOUT_MS);
+    return;
+  }
+
+  const jid = isGroup
+    ? isAllowed(replyJid) ? replyJid : null
+    : replyJid && isAllowed(replyJid) ? replyJid : alternateJid && isAllowed(alternateJid) ? alternateJid : null;
+  if (!jid) return;
+  if (isGroup && !text.startsWith('/') && !groupMessageTargetsBot(message, socket.user?.id)) return;
   if (!message.key.id || !db.claimWhatsAppMessage(message.key.id)) return;
 
   db.ensureUser(jid);
-  const text = messageText(message);
   const send = async (answer: string): Promise<void> => {
     enqueueText(jid, answer);
     await processOutbox();
@@ -469,7 +487,7 @@ async function handleMessage(
 
     const controlCommand = naturalControlCommand(text);
     if (controlCommand || text.startsWith('/')) {
-      const response = await service.command(jid, controlCommand ?? text);
+      const response = await service.command(jid, controlCommand ?? text, actorJid);
       await send(response ?? 'Unknown command. Send /help.');
       return;
     }
@@ -546,6 +564,23 @@ async function handleMessage(
       await send('I could not process that message. Please try again.').catch(() => undefined);
     }
   }
+}
+
+export function groupMessageTargetsBot(message: WAMessage, botJid?: string): boolean {
+  if (!botJid) return false;
+  const context = messageContextInfo(message);
+  if (context?.mentionedJid?.some((jid) => sameWhatsAppUser(jid, botJid))) return true;
+  return Boolean(context?.participant && sameWhatsAppUser(context.participant, botJid));
+}
+
+function preferredParticipantJid(participantAlt?: string | null, participant?: string | null): string {
+  return participantAlt || participant || '';
+}
+
+function sameWhatsAppUser(left: string | null | undefined, right: string | null | undefined): boolean {
+  if (!left || !right) return false;
+  const identity = (jid: string): string => jid.split('@')[0]!.split(':')[0]!.replace(/\D/g, '');
+  return Boolean(identity(left)) && identity(left) === identity(right);
 }
 
 export function naturalControlCommand(text: string): '/stop' | null {
